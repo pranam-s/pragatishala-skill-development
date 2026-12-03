@@ -2,6 +2,7 @@
 
 import pytest
 from app.config import Settings, get_settings
+from app.main import app
 from app.ratelimit import (
     AUTH_BUCKET,
     GENERATION_BUCKET,
@@ -70,6 +71,7 @@ def test_bucket_for_matches_exact_routes() -> None:
     assert bucket_for("POST", "/api/v1/auth/login") == AUTH_BUCKET
     assert bucket_for("POST", "/api/v1/auth/register") == AUTH_BUCKET
     assert bucket_for("POST", "/api/v1/auth/refresh") == AUTH_BUCKET
+    assert bucket_for("POST", "/api/v1/auth/logout") == AUTH_BUCKET
     assert bucket_for("POST", "/api/v1/assessments") == GENERATION_BUCKET
     assert bucket_for("POST", "/api/v1/learning-paths/generate") == GENERATION_BUCKET
     assert bucket_for("POST", "/api/v1/resumes/generate") == GENERATION_BUCKET
@@ -111,6 +113,26 @@ def test_limiter_refund_removes_the_last_hit() -> None:
     limiter.refund("unknown")  # no-op on an empty bucket
 
 
+def test_limiter_non_positive_limit_returns_blocked() -> None:
+    limiter = SlidingWindowLimiter()
+    assert limiter.check("key", 0) == (False, 60)
+    assert limiter.check("key", -5) == (False, 60)
+
+
+def test_limiter_refund_removes_specific_hit_under_interleaving() -> None:
+    clock = _FakeClock()
+    limiter = SlidingWindowLimiter(clock=clock)
+    ok_a, _, hit_a = limiter.check_hit("key", 2)
+    clock.now += 5.0
+    ok_b, _, hit_b = limiter.check_hit("key", 2)
+    assert ok_a and ok_b
+    limiter.refund("key", hit_a)
+    assert list(limiter._hits["key"]) == [hit_b]
+    # Missing hit is a safe no-op.
+    limiter.refund("key", 9999.0)
+    assert list(limiter._hits["key"]) == [hit_b]
+
+
 # --- AR3-009: 3xx redirects must not consume the bucket ---
 
 
@@ -141,15 +163,88 @@ async def test_trailing_slash_redirects_do_not_consume_the_bucket(client, monkey
 async def test_followed_trailing_slash_request_consumes_exactly_one_hit(
     client, monkeypatch
 ) -> None:
+    await register_user(client, email="slash@example.com")
+    app.state.rate_limiter.reset()
     monkeypatch.setenv("PRAGATISHALA_AUTH_RATE_LIMIT_PER_MINUTE", "1")
     get_settings.cache_clear()
-    await register_user(client, email="slash@example.com")
-    blocked = await client.post(
+    first = await client.post(
         "/api/v1/auth/login/",
         data={"username": "slash@example.com", "password": "super-secret-pass-123"},
-    )  # the redirect is followed; the follow-up request consumes the slot
+        follow_redirects=True,
+    )
+    assert first.status_code == 200  # redirect was refunded; final request consumed the sole slot
+    blocked = await client.post(
+        "/api/v1/auth/login",
+        data={"username": "slash@example.com", "password": "super-secret-pass-123"},
+    )
     assert blocked.status_code == 429
     assert int(blocked.headers["Retry-After"]) >= 1
+
+
+async def test_cached_market_reads_do_not_consume_generation_bucket(client, monkeypatch) -> None:
+    headers = await login_headers(client)
+    monkeypatch.setenv("PRAGATISHALA_GENERATION_RATE_LIMIT_PER_MINUTE", "1")
+    get_settings.cache_clear()
+
+    # Cold-cache miss calls the engine and uses the single allowed generation hit.
+    cold = await client.get(
+        "/api/v1/market/insights", headers=headers, params={"role": "Data Analyst"}
+    )
+    assert cold.status_code == 200
+    assert cold.json()["cached"] is False
+
+    # Subsequent warm-cache reads stay unthrottled even when the 1-slot bucket is full.
+    for _ in range(3):
+        warm = await client.get(
+            "/api/v1/market/insights", headers=headers, params={"role": "Data Analyst"}
+        )
+        assert warm.status_code == 200
+        assert warm.json()["cached"] is True
+
+    # A new uncached role still hits 429 on cache miss, and refresh=true hits 429.
+    blocked = await client.get(
+        "/api/v1/market/insights", headers=headers, params={"role": "Product Manager"}
+    )
+    assert blocked.status_code == 429
+    refresh_blocked = await client.get(
+        "/api/v1/market/insights",
+        headers=headers,
+        params={"role": "Data Analyst", "refresh": "true"},
+    )
+    assert refresh_blocked.status_code == 429
+    short_refresh_blocked = await client.get(
+        "/api/v1/market/insights",
+        headers=headers,
+        params={"role": "Data Analyst", "refresh": "t"},
+    )
+    assert short_refresh_blocked.status_code == 429
+
+
+async def test_cached_market_read_refunds_slot_when_bucket_has_capacity(
+    client, monkeypatch
+) -> None:
+    headers = await login_headers(client)
+    # Warm the cache first, then reset limiter and set limit=1.
+    assert (
+        await client.get(
+            "/api/v1/market/insights", headers=headers, params={"role": "Data Analyst"}
+        )
+    ).status_code == 200
+    app.state.rate_limiter.reset()
+    monkeypatch.setenv("PRAGATISHALA_GENERATION_RATE_LIMIT_PER_MINUTE", "1")
+    get_settings.cache_clear()
+
+    warm = await client.get(
+        "/api/v1/market/insights", headers=headers, params={"role": "Data Analyst"}
+    )
+    assert warm.status_code == 200
+    assert warm.json()["cached"] is True
+
+    # Because the warm read refunded its slot, a fresh generation call still fits.
+    fresh = await client.post(
+        "/api/v1/assessments", headers=headers, json={"input_text": NARRATIVE}
+    )
+    assert fresh.status_code == 201
 
 
 async def test_auth_bucket_returns_429_with_retry_after(client, monkeypatch) -> None:

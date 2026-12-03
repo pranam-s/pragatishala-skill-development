@@ -41,11 +41,32 @@ def _fresh_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, debug: bool) 
         get_settings.cache_clear()
 
 
-async def test_register_user_duplicate_raises(client, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_register_user_duplicate_raises(
+    initialized_db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del initialized_db
     monkeypatch.setattr(security_module, "_hasher", _FAST_HASHER)
     payload = RegisterRequest(email="dupe@example.com", password="super-secret-pass-123")
     async with get_session_factory()() as session:
         await register_user(session, payload)
+        with pytest.raises(AlreadyRegisteredError):
+            await register_user(session, payload)
+
+
+async def test_register_user_integrity_error_race_raises_already_registered(
+    initialized_db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    del initialized_db
+    monkeypatch.setattr(security_module, "_hasher", _FAST_HASHER)
+    payload = RegisterRequest(email="race@example.com", password="super-secret-pass-123")
+    async with get_session_factory()() as session:
+
+        async def fail_commit() -> None:
+            raise IntegrityError("INSERT", {}, Exception("UNIQUE constraint failed"))
+
+        monkeypatch.setattr(session, "commit", fail_commit)
         with pytest.raises(AlreadyRegisteredError):
             await register_user(session, payload)
 
@@ -175,6 +196,22 @@ async def test_lifespan_configures_engine_and_tables(client) -> None:
     async with app.router.lifespan_context(app):
         assert isinstance(app.state.skill_engine, SkillEngine)
         assert app.state.skill_engine.provider_name == RULE_BASED
+        assert not app.state.http_client.is_closed
+    assert app.state.http_client.is_closed
+
+
+async def test_lifespan_closes_http_client_on_startup_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.ai.provider import AIError
+
+    fresh = _fresh_app(tmp_path, monkeypatch, debug=False)
+    monkeypatch.setenv("PRAGATISHALA_AI_PROVIDER", "openai")
+    get_settings.cache_clear()
+    with pytest.raises(AIError, match="PRAGATISHALA_OPENAI_API_KEY"):
+        async with fresh.router.lifespan_context(fresh):
+            pass  # pragma: no cover
+    assert fresh.state.http_client.is_closed
 
 
 async def test_market_cold_start_race_serves_winner_row(
@@ -247,3 +284,50 @@ async def test_market_refresh_bypasses_fresh_cache(client) -> None:
             session, engine, "Data Analyst", refresh=True
         )
         assert cached_after is False
+
+
+async def test_http_endpoint_uses_configured_llm_provider(client) -> None:
+    from app.schemas import AssessmentResult
+
+    class _HttpStubProvider:
+        name = "stub-llm"
+        model = "stub-model-1"
+
+        async def complete_json(self, system: str, user: str, schema: type) -> AssessmentResult:
+            del system, user, schema
+            return AssessmentResult(
+                summary="AI assessment",
+                skills=[],
+                strengths=["Python"],
+                gaps=["SQL"],
+                recommended_roles=["Backend Developer"],
+                readiness_score=75,
+            )
+
+    headers = await login_headers(client)
+    app.state.skill_engine = SkillEngine(_HttpStubProvider())  # type: ignore[arg-type]
+    response = await client.post(
+        "/api/v1/assessments",
+        headers=headers,
+        json={"input_text": "I build REST APIs with Python and FastAPI daily."},
+    )
+    assert response.status_code == 201
+    body = response.json()
+    assert body["engine_used"] == "stub-llm"
+    assert body["result"]["summary"] == "AI assessment"
+
+
+async def test_security_headers_attached_to_responses(client) -> None:
+    health = await client.get("/healthz")
+    assert health.headers["x-content-type-options"] == "nosniff"
+    assert health.headers["x-frame-options"] == "DENY"
+    assert health.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+    assert health.headers.get("cache-control") != "no-store"
+
+    auth_resp = await client.post(
+        "/api/v1/auth/login",
+        data={"username": "nobody@example.com", "password": "wrong-password"},
+    )
+    assert auth_resp.status_code == 401
+    assert auth_resp.headers["x-content-type-options"] == "nosniff"
+    assert auth_resp.headers["cache-control"] == "no-store"
