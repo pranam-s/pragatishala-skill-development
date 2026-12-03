@@ -1,58 +1,133 @@
-import { Container, Heading, List, Text, VStack } from "@chakra-ui/react";
-import { Navigate, Route, Link as RouterLink, Routes } from "react-router-dom";
+import { Box, Button, Container, Flex, Heading, Link, List, Stack, Text } from "@chakra-ui/react";
+import type { ReactNode } from "react";
+import { Navigate, Route, Link as RouterLink, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
+import ActivityStatus from "./components/ActivityStatus";
 import Footer from "./components/Footer";
 import LearningPath from "./components/LearningPath";
 import LoginPage from "./components/LoginPage";
+import MarketInsightsPage from "./components/MarketInsightsPage";
 import Navbar from "./components/Navbar";
 import ProfilePage from "./components/ProfilePage";
 import ProtectedRoute from "./components/ProtectedRoute";
 import RegistrationPage from "./components/RegistrationPage";
+import ResumesPage from "./components/ResumesPage";
 import RouteTitle from "./components/RouteTitle";
 import SkillAssessment from "./components/SkillAssessment";
+import { resolveSafeRedirect } from "./utils/navigation";
 
 /** Public landing page for signed-out visitors. */
 function HomePage() {
   return (
-    <Container as="main" centerContent py={16}>
-      <VStack gap={5} maxW="2xl" textAlign="center">
-        <Heading size="3xl">PragatiShala</Heading>
-        <Text fontSize="xl">
-          AI-powered skill assessments, honest market insight, and personalized learning paths —
-          built for Indian learners.
-        </Text>
-        <VStack gap={2} align="start">
-          <Text fontWeight="bold">What you can do today:</Text>
-          <List.Root pl={4}>
-            <List.Item>
-              Run a skill assessment from a plain-language description of your skills
-            </List.Item>
-            <List.Item>Generate a personalized, milestone-based learning path</List.Item>
-            <List.Item>See which engine analysed your data (AI or offline rules)</List.Item>
-          </List.Root>
-        </VStack>
-        <RouterLink
-          to="/register"
-          style={{ fontWeight: "bold", color: "inherit", textDecoration: "underline" }}
+    <Container maxW="4xl" px={0}>
+      <Stack gap={8} py={{ base: 4, md: 10 }}>
+        <Stack gap={4}>
+          <Text
+            fontSize="xs"
+            fontWeight="bold"
+            textTransform="uppercase"
+            letterSpacing="0.08em"
+            color="#0F5E59"
+          >
+            Skill intelligence for Indian learners
+          </Text>
+          <Heading as="h1" size="3xl" lineHeight="1.15">
+            PragatiShala
+          </Heading>
+          <Text fontSize="xl" color="fg.muted" maxW="2xl">
+            AI-powered skill assessments, grounded market insight, resume drafting, and personalized
+            learning paths — built for clarity from day one.
+          </Text>
+          <Flex gap={4} wrap="wrap" align="center" pt={2}>
+            <Button
+              asChild
+              bg="#B8421B"
+              color="#FFFFFF"
+              _hover={{ bg: "#9A3412" }}
+              _active={{ bg: "#7C2D12" }}
+              size="lg"
+            >
+              <RouterLink to="/register">Create your free account to get started</RouterLink>
+            </Button>
+            <Link asChild color="#9A3412" fontWeight="semibold" textDecoration="underline">
+              <RouterLink to="/login">Sign in to existing account</RouterLink>
+            </Link>
+          </Flex>
+        </Stack>
+
+        <Box
+          bg="bg.panel"
+          borderWidth="1px"
+          borderColor="border.subtle"
+          borderRadius="xl"
+          p={{ base: 5, md: 7 }}
+          boxShadow="xs"
         >
-          Create your free account to get started
-        </RouterLink>
-      </VStack>
+          <Stack gap={3}>
+            <Heading as="h2" size="lg">
+              What you can do today
+            </Heading>
+            <List.Root gap={2} pl={5}>
+              <List.Item>
+                Run a skill assessment from a plain-language description of your skills
+              </List.Item>
+              <List.Item>Generate a personalized, milestone-based learning path</List.Item>
+              <List.Item>
+                Draft and refine a structured resume tailored to your target role
+              </List.Item>
+              <List.Item>
+                Check Indian role demand, salary benchmarks, and recommended certifications
+              </List.Item>
+              <List.Item>See which engine analysed your data (AI or offline rules)</List.Item>
+            </List.Root>
+          </Stack>
+        </Box>
+      </Stack>
     </Container>
   );
 }
 
-/** Routes for signed-in users; the wrapper keeps a signed-out visitor on /login. */
-function AuthenticatedRoutes() {
+/** Redirects already-signed-in users cleanly without racing `state.from`. */
+function GuestOnlyRoute({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  const location = useLocation();
+
+  if (user) {
+    const target = resolveSafeRedirect((location.state as { from?: unknown } | null)?.from);
+    return <Navigate to={target} replace />;
+  }
+
+  return <>{children}</>;
+}
+
+/** Accessible 404 page for unknown paths. */
+function NotFoundPage() {
+  const { user } = useAuth();
   return (
-    <ProtectedRoute>
-      <Routes>
-        <Route path="/assessment" element={<SkillAssessment />} />
-        <Route path="/learning-path" element={<LearningPath />} />
-        <Route path="/profile" element={<ProfilePage />} />
-        <Route path="*" element={<Navigate to="/assessment" replace />} />
-      </Routes>
-    </ProtectedRoute>
+    <Container maxW="2xl" px={0}>
+      <Box
+        bg="bg.panel"
+        borderWidth="1px"
+        borderColor="border.subtle"
+        borderRadius="xl"
+        p={{ base: 6, md: 8 }}
+        boxShadow="xs"
+      >
+        <Stack gap={4}>
+          <Heading as="h1" size="2xl">
+            Page not found
+          </Heading>
+          <Text color="fg.muted">The page you requested does not exist or may have moved.</Text>
+          <div>
+            <Link asChild color="#9A3412" fontWeight="semibold" textDecoration="underline">
+              <RouterLink to={user ? "/assessment" : "/"}>
+                {user ? "Return to skill assessment" : "Return to home"}
+              </RouterLink>
+            </Link>
+          </div>
+        </Stack>
+      </Box>
+    </Container>
   );
 }
 
@@ -61,12 +136,63 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={user ? <Navigate to="/assessment" replace /> : <HomePage />} />
-      <Route path="/login" element={user ? <Navigate to="/assessment" replace /> : <LoginPage />} />
+      <Route
+        path="/login"
+        element={
+          <GuestOnlyRoute>
+            <LoginPage />
+          </GuestOnlyRoute>
+        }
+      />
       <Route
         path="/register"
-        element={user ? <Navigate to="/assessment" replace /> : <RegistrationPage />}
+        element={
+          <GuestOnlyRoute>
+            <RegistrationPage />
+          </GuestOnlyRoute>
+        }
       />
-      <Route path="*" element={<AuthenticatedRoutes />} />
+      <Route
+        path="/assessment"
+        element={
+          <ProtectedRoute>
+            <SkillAssessment />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/learning-path"
+        element={
+          <ProtectedRoute>
+            <LearningPath />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/resumes"
+        element={
+          <ProtectedRoute>
+            <ResumesPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/market"
+        element={
+          <ProtectedRoute>
+            <MarketInsightsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/profile"
+        element={
+          <ProtectedRoute>
+            <ProfilePage />
+          </ProtectedRoute>
+        }
+      />
+      <Route path="*" element={<NotFoundPage />} />
     </Routes>
   );
 }
@@ -75,8 +201,21 @@ export default function App() {
   return (
     <AuthProvider>
       <RouteTitle />
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <Navbar />
-      <AppRoutes />
+      <ActivityStatus />
+      <Box
+        as="main"
+        id="main-content"
+        tabIndex={-1}
+        flex={1}
+        py={{ base: 6, md: 10 }}
+        px={{ base: 4, md: 6 }}
+      >
+        <AppRoutes />
+      </Box>
       <Footer />
     </AuthProvider>
   );

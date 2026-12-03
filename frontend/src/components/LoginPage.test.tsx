@@ -1,8 +1,12 @@
-import { screen, waitFor } from "@testing-library/react";
+import { ChakraProvider } from "@chakra-ui/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
+import { AuthProvider } from "../auth/AuthContext";
 import { mockTokens, mockUser, renderWithProviders } from "../test/helpers";
+import { system } from "../theme";
 import LoginPage from "./LoginPage";
 
 afterEach(() => {
@@ -13,9 +17,27 @@ afterEach(() => {
 describe("LoginPage", () => {
   it("renders labelled, focusable form controls", () => {
     renderWithProviders(<LoginPage />, { route: "/login" });
+    expect(screen.getByRole("heading", { level: 1, name: /sign in/i })).toBeInTheDocument();
     expect(screen.getByLabelText(/email address/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/password/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /sign in/i })).toBeInTheDocument();
+  });
+
+  it("validates email and required password client-side", async () => {
+    const user = userEvent.setup();
+    const loginSpy = vi.spyOn(api, "login");
+    renderWithProviders(<LoginPage />, { route: "/login" });
+
+    await user.type(screen.getByLabelText(/email address/i), "not-an-email");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/valid email/i);
+    expect(loginSpy).not.toHaveBeenCalled();
+
+    await user.clear(screen.getByLabelText(/email address/i));
+    await user.type(screen.getByLabelText(/email address/i), "asha@example.com");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/enter your password/i);
+    expect(loginSpy).not.toHaveBeenCalled();
   });
 
   it("performs the login flow and stores the issued tokens", async () => {
@@ -37,6 +59,31 @@ describe("LoginPage", () => {
     });
     expect(localStorage.getItem("pragatishala.access_token")).toBe("access-token");
     expect(localStorage.getItem("pragatishala.refresh_token")).toBe("refresh-token");
+  });
+
+  it("rejects protocol-relative redirect targets and falls back safely", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "login").mockResolvedValue(mockTokens);
+    vi.spyOn(api, "me").mockResolvedValue(mockUser);
+
+    render(
+      <ChakraProvider value={system}>
+        <MemoryRouter initialEntries={[{ pathname: "/login", state: { from: "//evil.example" } }]}>
+          <AuthProvider>
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/assessment" element={<div>landed on assessment</div>} />
+            </Routes>
+          </AuthProvider>
+        </MemoryRouter>
+      </ChakraProvider>,
+    );
+
+    await user.type(screen.getByLabelText(/email address/i), "asha@example.com");
+    await user.type(screen.getByLabelText(/password/i), "super-secret-pass-123");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+
+    expect(await screen.findByText("landed on assessment")).toBeInTheDocument();
   });
 
   it("announces failures in an alert region and re-enables the form", async () => {

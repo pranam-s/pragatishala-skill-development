@@ -66,6 +66,67 @@ export interface LearningPath {
   created_at: string;
 }
 
+export interface ResumeContent {
+  headline: string;
+  professional_summary: string;
+  skills: string[];
+  experience: Record<string, string>[];
+  education: Record<string, string>[];
+  projects: Record<string, string>[];
+}
+
+export interface Resume {
+  id: number;
+  title: string;
+  target_role: string | null;
+  content: ResumeContent | null;
+  engine_used: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ResumeGeneratePayload {
+  title?: string;
+  target_role: string;
+  skills?: string[];
+  experience_text?: string;
+  education_text?: string;
+  projects_text?: string;
+}
+
+export interface ResumeUpdatePayload {
+  title?: string | null;
+  content?: ResumeContent | null;
+}
+
+export interface MarketInsights {
+  role: string;
+  demand_level: "low" | "moderate" | "high" | "very high";
+  median_salary_range_inr: string;
+  growth_outlook: string;
+  top_skills: string[];
+  trending_skills: string[];
+  typical_employers: string[];
+  recommended_certifications: string[];
+  advice: string[];
+}
+
+export interface MarketInsightsRead {
+  role: string;
+  insights: MarketInsights;
+  engine_used: string;
+  model_used: string | null;
+  refreshed_at: string;
+  cached: boolean;
+}
+
+export interface PlatformEvent {
+  type: string;
+  message: string;
+  payload: Record<string, unknown>;
+  seq?: number;
+}
+
 /**
  * Experience levels, mirrored from the backend `Literal` in
  * backend/app/schemas.py (single source of truth: keep in sync).

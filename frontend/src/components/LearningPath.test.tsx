@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, api } from "../api/client";
 import type { LearningPath } from "../api/types";
-import { renderWithProviders } from "../test/helpers";
+import { mockUser, renderWithProviders } from "../test/helpers";
 import LearningPathPage from "./LearningPath";
 
 afterEach(() => {
@@ -25,9 +25,13 @@ const samplePath: LearningPath = {
       {
         title: "Foundations: SQL",
         description: "Selects, joins, aggregations.",
-        skills_covered: ["SQL"],
+        skills_covered: ["SQL", "Joins"],
         estimated_hours: 30,
-        resources: ["https://sqlbolt.com/"],
+        resources: [
+          "https://sqlbolt.com/",
+          "javascript:alert(1)",
+          "Practical SQL by Anthony DeBarros",
+        ],
         milestone: "Answer 20 analytical questions.",
       },
       {
@@ -46,10 +50,13 @@ const samplePath: LearningPath = {
 describe("LearningPathPage", () => {
   it("offers a generate button before any path exists", () => {
     renderWithProviders(<LearningPathPage />);
+    expect(
+      screen.getByRole("heading", { level: 1, name: /your learning path/i }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /generate my learning path/i })).toBeInTheDocument();
   });
 
-  it("generates a path and renders modules as an ordered list", async () => {
+  it("generates a path, renders safe links only, and exposes engine & skills", async () => {
     const user = userEvent.setup();
     const generateSpy = vi.spyOn(api, "generateLearningPath").mockResolvedValue(samplePath);
 
@@ -61,15 +68,48 @@ describe("LearningPathPage", () => {
     });
 
     expect(await screen.findByText(/2 modules, ~50 hours/i)).toBeInTheDocument();
-    // The module roadmap is an <ol>; resource links render nested <ul> lists.
     const lists = screen.getAllByRole("list");
     expect(lists[0].tagName).toBe("OL");
     expect(screen.getByText(/Foundations: SQL/)).toBeInTheDocument();
     expect(screen.getByText(/Estimated hours: 30/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /sqlbolt/i })).toHaveAttribute(
-      "href",
-      "https://sqlbolt.com/",
-    );
+    expect(screen.getByText(/Skills covered: SQL, Joins/)).toBeInTheDocument();
+    expect(screen.getByText(/Engine: offline rule-based/)).toBeInTheDocument();
+
+    // Only http/https URLs become clickable links; unsafe schemes & book titles stay plain text.
+    const sqlboltLink = screen.getByRole("link", { name: /sqlbolt/i });
+    expect(sqlboltLink).toHaveAttribute("href", "https://sqlbolt.com/");
+    expect(sqlboltLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.queryByRole("link", { name: /javascript:/i })).not.toBeInTheDocument();
+    expect(screen.getByText("javascript:alert(1)")).toBeInTheDocument();
+    expect(screen.getByText("Practical SQL by Anthony DeBarros")).toBeInTheDocument();
+  });
+
+  it("loads saved paths and assessments when signed in", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "me").mockResolvedValue(mockUser);
+    vi.spyOn(api, "listLearningPaths").mockResolvedValue([samplePath]);
+    vi.spyOn(api, "listAssessments").mockResolvedValue([
+      {
+        id: 7,
+        target_role: "Data Analyst",
+        engine_used: "rule_based",
+        created_at: "2026-09-10T12:00:00",
+        result: null,
+      },
+    ]);
+    const generateSpy = vi.spyOn(api, "generateLearningPath").mockResolvedValue(samplePath);
+
+    renderWithProviders(<LearningPathPage />, { route: "/learning-path", withUser: true });
+
+    expect(await screen.findByText(/Saved learning paths/i)).toBeInTheDocument();
+    const select = screen.getByLabelText(/source assessment/i);
+    await user.selectOptions(select, "7");
+    await user.type(screen.getByLabelText(/target role override/i), "Analytics Engineer");
+    await user.click(screen.getByRole("button", { name: /regenerate my path/i }));
+
+    await waitFor(() => {
+      expect(generateSpy).toHaveBeenCalledWith(7, "Analytics Engineer");
+    });
   });
 
   it("points users to the assessment when none exists yet", async () => {
@@ -85,16 +125,16 @@ describe("LearningPathPage", () => {
     expect(alert).toHaveTextContent(/no assessment found yet/i);
     expect(screen.getByRole("link", { name: /go to skill assessment/i })).toBeInTheDocument();
   });
-});
 
-it("shows the error message for non-404 failures", async () => {
-  const user = userEvent.setup();
-  vi.spyOn(api, "generateLearningPath").mockRejectedValue(new Error("backend exploded"));
+  it("shows the error message for non-404 failures", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "generateLearningPath").mockRejectedValue(new Error("backend exploded"));
 
-  renderWithProviders(<LearningPathPage />);
-  await user.click(screen.getByRole("button", { name: /generate my learning path/i }));
+    renderWithProviders(<LearningPathPage />);
+    await user.click(screen.getByRole("button", { name: /generate my learning path/i }));
 
-  const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent(/backend exploded/i);
-  expect(screen.queryByRole("link", { name: /go to skill assessment/i })).not.toBeInTheDocument();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/backend exploded/i);
+    expect(screen.queryByRole("link", { name: /go to skill assessment/i })).not.toBeInTheDocument();
+  });
 });

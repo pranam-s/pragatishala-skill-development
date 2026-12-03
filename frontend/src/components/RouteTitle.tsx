@@ -7,6 +7,8 @@ const TITLES: Record<string, string> = {
   "/register": "Create your account",
   "/assessment": "Skill assessment",
   "/learning-path": "Learning path",
+  "/resumes": "Resumes",
+  "/market": "Market insights",
   "/profile": "Profile",
 };
 
@@ -19,7 +21,7 @@ export default function RouteTitle() {
   const { pathname } = useLocation();
 
   useEffect(() => {
-    const page = TITLES[pathname] ?? "PragatiShala";
+    const page = TITLES[pathname] ?? "Page not found";
     document.title = `${page} — PragatiShala`;
   }, [pathname]);
 
