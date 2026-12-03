@@ -1,10 +1,6 @@
 # Deployment guide
 
-What a production (or production-like) deployment of PragatiShala must
-configure beyond `uv run uvicorn app.main:app`. The codebase is explicitly
-single-process (SSE bus and rate limiting keep in-memory state; ADR 0004,
-ADR 0007); the guidance here is written for the documented posture: one
-process behind a local reverse proxy.
+This guide describes what a production or staging deployment of PragatiShala needs beyond `uv run uvicorn app.main:app`. Because the SSE `EventBus` and sliding-window rate limiter store state in memory, the backend runs as a single process behind a reverse proxy ([ADR 0004](adr/0004-realtime.md), [ADR 0007](adr/0007-rate-limiting.md)).
 
 ## 1. Run one worker behind a reverse proxy
 
@@ -12,32 +8,24 @@ process behind a local reverse proxy.
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
 
-Do not raise `--workers`: each process would keep its own rate-limit windows
-and SSE subscriber lists, splitting both protections. Horizontal scale is a
-roadmap item that requires moving that state to Redis.
+Do not increase `--workers`. Multiple workers create separate rate-limit buckets and isolated SSE subscriber maps, which breaks both features until state moves to Redis.
 
 ## 2. Forward the real client IP
 
-The rate limiter keys buckets on the socket peer (`scope["client"]`). Behind
-an unconfiguring proxy, every request would share the proxy's IP and one
-bucket: one busy NAT or one attacker locks every student out of
-login/register (AR2-009).
+The rate limiter keys buckets on the socket peer (`scope["client"]`). Behind an unconfigured reverse proxy, every user shares the proxy IP and competes for one rate-limit bucket, allowing one busy NAT or client to lock out other learners.
 
-Configure the proxy to set `X-Forwarded-For` and make uvicorn trust it only
-from that proxy:
+Configure your reverse proxy to pass `X-Forwarded-For` and tell uvicorn to trust only the local proxy address:
 
 ```bash
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 \
     --proxy-headers --forwarded-allow-ips="127.0.0.1"
 ```
 
-- `--forwarded-allow-ips` must list only your proxy addresses. Trusting it
-  blindly would let attackers mint fresh rate-limit buckets per request.
-- Terminate TLS at the proxy; the app should never see raw internet traffic.
+Keep `--forwarded-allow-ips` restricted to your actual proxy hosts so external callers cannot spoof headers to mint fresh rate-limit buckets. Terminate TLS at the reverse proxy.
 
 ## 3. Enforce equivalent limits at the proxy
 
-Defence in depth for the auth and LLM-billed endpoints (nginx example):
+Add proxy-level rate limiting and SSE-safe proxy timeouts in front of the app (nginx example):
 
 ```nginx
 limit_req_zone $binary_remote_addr zone=auth:10m rate=10r/m;
@@ -46,6 +34,7 @@ limit_req_zone $binary_remote_addr zone=generation:10m rate=15r/m;
 location = /api/v1/auth/login      { limit_req zone=auth burst=5;  proxy_pass http://127.0.0.1:8000; }
 location = /api/v1/auth/register   { limit_req zone=auth burst=5;  proxy_pass http://127.0.0.1:8000; }
 location = /api/v1/auth/refresh    { limit_req zone=auth burst=5;  proxy_pass http://127.0.0.1:8000; }
+location = /api/v1/auth/logout     { limit_req zone=auth burst=5;  proxy_pass http://127.0.0.1:8000; }
 location ~ ^/api/v1/(assessments|learning-paths/generate|resumes/generate|market/insights)$ {
     limit_req zone=generation burst=10 nodelay;
     proxy_pass http://127.0.0.1:8000;
@@ -59,30 +48,19 @@ location / {
 }
 ```
 
-The SSE endpoint (`GET /api/v1/events`) is deliberately unthrottled by the
-app; buffering must stay off so keep-alive comments flush (`proxy_buffering
-off;` is safe to add for the events location).
+The SSE route (`GET /api/v1/events`) is excluded from request rate limiting (while capped at 5 concurrent streams per user) and emits `X-Accel-Buffering: no`. Keeping proxy buffering off lets keep-alive comments flush immediately.
 
 ## 4. Secrets and environment
 
-- Generate the signing key with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
-  The startup validator rejects known placeholders and degenerate keys, but it
-  is a sanity floor, not a strength meter; the generator is the control
-  (limitations #13).
-- Point `PRAGATISHALA_DATABASE_URL` at MySQL (`mysql+aiomysql://…`); the
-  SQLite default is for development only (and the MySQL path is currently
-  untested; limitations #12).
-- Set `PRAGATISHALA_CORS_ORIGINS` to the real frontend origin(s).
-- `PRAGATISHALA_MARKET_REFRESH_PER_HOUR` (default 6) caps per-user
-  `refresh=true` cache purges on `/market/insights`; `0` disables refresh.
-  Each purge triggers a billable LLM call: the per-IP generation limit is the
-  outer bound on market LLM spend, and this budget is the per-account bound
-  (AR3-006).
-- Leave `PRAGATISHALA_DEBUG` off (the default). Debug mode is the only thing
-  that enables the unauthenticated `/api/docs` + `/api/openapi.json` surfaces
-  and the verbose `/healthz` diagnostics (version, active AI provider); with
-  it off, `/healthz` answers just `{"status":"ok"}` and the docs endpoints
-  return 404 (AR-027).
+Generate the JWT signing key with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Startup validation rejects placeholder substrings and degenerate keys, acting as a configuration guardrail rather than a strength meter.
+
+Point `PRAGATISHALA_DATABASE_URL` at MySQL (`mysql+aiomysql://...`) for production. SQLite with WAL mode is intended for local development and testing, and the MySQL path is not yet exercised in CI (see [limitations](limitations.md)).
+
+Set `PRAGATISHALA_CORS_ORIGINS` to the exact frontend origin or origins.
+
+`PRAGATISHALA_MARKET_REFRESH_PER_HOUR` (default `6`, `0` disables refresh) caps per-user `refresh=true` cache purges on `/api/v1/market/insights`. Combining that per-user cap with the per-IP generation rate limit bounds billable LLM calls.
+
+Leave `PRAGATISHALA_DEBUG` off (`false`). Enabling debug mode exposes `/api/docs`, `/api/openapi.json`, and verbose `/healthz` diagnostics (app version and active AI provider) to unauthenticated callers. When disabled, `/healthz` returns only `{"status":"ok"}` and docs routes return 404.
 
 ## 5. Smoke test the deployment
 
@@ -90,23 +68,14 @@ off;` is safe to add for the events location).
 scripts/e2e_smoke.sh https://your-host/api/v1
 ```
 
-The smoke exercises register/login, generation endpoints, a live SSE event,
-the market cache, refresh rotation and reuse rejection, and the rate limit;
-all against the running deployment. The smoke deliberately exhausts the auth
-rate-limit bucket for its source IP: wait at least 60 seconds before
-re-running it, or the register call fails with an opaque 429 (AR3-010). The
-market refresh probe consumes one unit of the per-user refresh budget (§4).
+The smoke script tests registration, login, assessment, learning path, resume, live SSE events, market caching and refresh, refresh token rotation and reuse rejection, `/auth/logout` revocation, and rate-limit enforcement. Because the script intentionally exhausts the auth bucket for its source IP, wait at least 60 seconds before re-running it against the same host.
 
 ## 6. Schema upgrades
 
-Startup runs idempotent, versioned schema upgrades after `create_all`
-(ADR 0008): a legacy `market_reports` table without `model_used` is altered
-automatically. For externally managed databases, the equivalent statement is:
+Startup runs idempotent, versioned column upgrades (`SCHEMA_UPGRADES` in `backend/app/database.py`, recorded in `schema_upgrades`) after `create_all` ([ADR 0008](adr/0008-startup-schema-upgrades.md)). For externally managed databases, apply the equivalent SQL ahead of rollout:
 
 ```sql
 ALTER TABLE market_reports ADD COLUMN model_used VARCHAR(120) NULL;
 ```
 
-Applied upgrades are recorded in the `schema_upgrades` table. Destructive
-schema changes still follow ADR 0003: Alembic is introduced at the first one
-or before the first production deployment.
+Destructive schema changes follow [ADR 0003](adr/0003-database-migrations.md): introduce Alembic before the first destructive migration or production rollout.

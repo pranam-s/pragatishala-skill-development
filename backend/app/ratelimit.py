@@ -161,7 +161,7 @@ class RateLimitMiddleware:
     async def _forward(
         self, key: str, hit: float | None, scope: Scope, receive: Receive, send: Send
     ) -> None:
-        """Forward to the app, un-counting redirect responses (AR3-009) and cache hits.
+        """Forward to the app, un-counting redirect responses and cache hits.
 
         Starlette answers 'POST /route/' with a 307 to '/route'; without the
         refund, one logical request consumed two hits of the budget.

@@ -52,7 +52,7 @@ async def test_stream_yields_events_and_cleans_up(
     assert chunk.startswith("id: 1\nevent: assessment.completed\ndata: ")
     payload = json.loads(chunk.split("data: ", 1)[1].strip())
     assert payload["payload"] == {"id": 1}
-    assert payload["seq"] == 1  # AR2-013: clients detect gaps via seq
+    assert payload["seq"] == 1  # clients detect gaps via seq
 
     # Closing the generator runs the finally-block and unsubscribes.
     await stream.aclose()

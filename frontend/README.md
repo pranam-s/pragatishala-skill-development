@@ -1,21 +1,22 @@
 # PragatiShala frontend
 
-React 19 + TypeScript + Vite + Chakra UI v3 single-page app for PragatiShala.
+React 19, TypeScript 7.0.2, Vite 8, and Chakra UI v3 single-page app for PragatiShala.
 
 ## Development
+
+Requires Node.js 26 LTS (`engines.node >= 26` in `package.json`). Start the FastAPI backend first as described in the repository root README, then start the Vite dev server:
 
 ```bash
 npm install
 npm run dev     # http://127.0.0.1:5173 (proxies /api/v1 to the FastAPI backend)
 ```
 
-Start the backend first (see the repository root README). API base URL can be
-overridden with `VITE_API_BASE_URL` (see `.env.example`).
+Override the API base URL with `VITE_API_BASE_URL` (see `.env.example`) when targeting a separate origin in production builds.
 
 ## Quality gates
 
 ```bash
-npm run lint           # Biome check (lint + format + a11y rules, warnings as errors)
+npm run lint           # Biome check (lint, format, and a11y rules, warnings as errors)
 npm run typecheck      # tsc -b --noEmit
 npm run knip           # Unused files, exports, and dependencies
 npm run build          # tsc -b && vite build
@@ -26,8 +27,4 @@ npm run test:e2e       # Playwright E2E + @axe-core/playwright WCAG 2.1 AA check
 
 ## Accessibility contract
 
-Every page must remain keyboard-operable and screen-reader friendly:
-labelled inputs (Chakra `Field`), `role="alert"` error regions,
-`aria-live="polite"` status regions, `aria-current="page"` navigation, real
-buttons and links, visible focus, and zero axe-core WCAG 2.1 AA violations.
-Accessibility regressions are release blockers; see `docs/STYLE_GUIDE.md`.
+Every page must stay keyboard-operable and screen-reader friendly. Inputs use Chakra `Field` label associations, error banners use `role="alert"`, long-running updates use `aria-live="polite"`, navigation links expose `aria-current="page"`, actions use real buttons and links with visible focus rings, and pages must pass zero axe-core WCAG 2.1 AA violations. See [docs/STYLE_GUIDE.md](../docs/STYLE_GUIDE.md) for component rules.

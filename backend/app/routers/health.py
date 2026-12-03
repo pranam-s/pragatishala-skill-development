@@ -14,8 +14,8 @@ async def healthz(request: Request) -> dict[str, str]:
     """Liveness probe (public, unauthenticated).
 
     Minimal by default: an unauthenticated surface must not disclose the
-    active AI provider, version, or debug posture (AR-027). Diagnostics are
-    opt-in via ``PRAGATISHALA_DEBUG``.
+    active AI provider, version, or debug posture. Diagnostics are opt-in via
+    ``PRAGATISHALA_DEBUG``.
     """
     if not get_settings().debug:
         return {"status": "ok"}
