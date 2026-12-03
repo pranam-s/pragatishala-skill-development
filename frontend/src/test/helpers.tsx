@@ -3,12 +3,13 @@
  * network calls are stubbed with `vi.spyOn(api, ...)` in each test.
  */
 
-import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
+import { ChakraProvider } from "@chakra-ui/react";
 import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import type { User } from "../api/types";
 import { AuthProvider } from "../auth/AuthContext";
+import { system } from "../theme";
 
 export const mockUser: User = {
   id: 1,
@@ -38,7 +39,7 @@ export function renderWithProviders(ui: ReactNode, options: RenderOptions = {}) 
     localStorage.setItem("pragatishala.refresh_token", "refresh-token");
   }
   return render(
-    <ChakraProvider value={defaultSystem}>
+    <ChakraProvider value={system}>
       <MemoryRouter initialEntries={[route]}>
         <AuthProvider>{ui}</AuthProvider>
       </MemoryRouter>

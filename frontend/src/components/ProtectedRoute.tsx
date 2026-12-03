@@ -1,4 +1,4 @@
-import { Container, Spinner, Text, VStack } from "@chakra-ui/react";
+import { Center, Spinner, Text, VStack } from "@chakra-ui/react";
 import type { ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
@@ -13,17 +13,18 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
 
   if (initializing) {
     return (
-      <Container as="main" centerContent py={16}>
+      <Center py={16}>
         <VStack gap={3} role="status">
-          <Spinner size="lg" />
-          <Text>Checking your session…</Text>
+          <Spinner size="lg" color="brand.solid" />
+          <Text color="fg.muted">Checking your session…</Text>
         </VStack>
-      </Container>
+      </Center>
     );
   }
 
   if (!user) {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+    const from = `${location.pathname}${location.search}${location.hash}`;
+    return <Navigate to="/login" replace state={{ from }} />;
   }
 
   return <>{children}</>;

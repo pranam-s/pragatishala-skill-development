@@ -1,11 +1,13 @@
-import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
+import { ChakraProvider } from "@chakra-ui/react";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
+import type { User } from "../api/types";
 import { AuthProvider } from "../auth/AuthContext";
 import { mockUser } from "../test/helpers";
+import { system } from "../theme";
 import ProfilePage from "./ProfilePage";
 import ProtectedRoute from "./ProtectedRoute";
 
@@ -14,16 +16,16 @@ afterEach(() => {
   localStorage.clear();
 });
 
-// Mirror the real app: the page renders only once the session exists.
-function renderSignedIn() {
+function renderSignedIn(userOverride: User = mockUser) {
   localStorage.setItem("pragatishala.access_token", "access-token");
   localStorage.setItem("pragatishala.refresh_token", "refresh-token");
-  vi.spyOn(api, "me").mockResolvedValue(mockUser);
+  vi.spyOn(api, "me").mockResolvedValue(userOverride);
   return render(
-    <ChakraProvider value={defaultSystem}>
+    <ChakraProvider value={system}>
       <AuthProvider>
         <MemoryRouter initialEntries={["/profile"]}>
           <Routes>
+            <Route path="/login" element={<div>login page</div>} />
             <Route
               path="/profile"
               element={
@@ -44,10 +46,20 @@ describe("ProfilePage", () => {
     renderSignedIn();
 
     expect(await screen.findByLabelText(/email address/i)).toHaveValue(mockUser.email);
+    expect(screen.getByRole("heading", { level: 1, name: /your profile/i })).toBeInTheDocument();
     expect(screen.getByLabelText(/full name/i)).toHaveValue(mockUser.full_name);
     expect(screen.getByLabelText(/target role/i)).toHaveValue(mockUser.target_role);
     expect(screen.getByLabelText(/experience level/i)).toHaveValue(mockUser.experience_level);
     expect(screen.getByRole("button", { name: /save changes/i })).toBeInTheDocument();
+    expect(screen.getByText(/member since/i)).toBeInTheDocument();
+  });
+
+  it("omits member-since text when created_at is not a valid date", async () => {
+    renderSignedIn({ ...mockUser, created_at: "not-a-date" });
+
+    expect(await screen.findByLabelText(/email address/i)).toHaveValue(mockUser.email);
+    expect(screen.queryByText(/invalid date/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/member since/i)).not.toBeInTheDocument();
   });
 
   it("saves changes and confirms with a status message", async () => {
@@ -87,5 +99,17 @@ describe("ProfilePage", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/could not validate credentials/i);
     expect(screen.getByLabelText(/full name/i)).toHaveValue("Edited Name");
+  });
+
+  it("logs out when the Log out button is clicked", async () => {
+    const user = userEvent.setup();
+    const logoutSpy = vi.spyOn(api, "logout").mockResolvedValue(undefined);
+    renderSignedIn();
+
+    await screen.findByLabelText(/email address/i);
+    await user.click(screen.getByRole("button", { name: /log out/i }));
+
+    expect(await screen.findByText("login page")).toBeInTheDocument();
+    expect(logoutSpy).toHaveBeenCalledWith("refresh-token");
   });
 });

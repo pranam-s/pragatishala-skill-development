@@ -24,13 +24,19 @@ describe("RouteTitle", () => {
     expect(document.title).toBe("Sign in — PragatiShala");
   });
 
-  it("titles the profile page", () => {
+  it("titles the resumes, market, and profile pages", () => {
+    renderAt("/resumes");
+    expect(document.title).toBe("Resumes — PragatiShala");
+
+    renderAt("/market");
+    expect(document.title).toBe("Market insights — PragatiShala");
+
     renderAt("/profile");
     expect(document.title).toBe("Profile — PragatiShala");
   });
 
-  it("falls back to the app name for unknown routes", () => {
+  it("sets a clear not-found title for unknown routes", () => {
     renderAt("/nowhere");
-    expect(document.title).toBe("PragatiShala — PragatiShala");
+    expect(document.title).toBe("Page not found — PragatiShala");
   });
 });

@@ -13,22 +13,38 @@ afterEach(() => {
 async function fillForm(
   user: ReturnType<typeof userEvent.setup>,
   password = "super-secret-pass-123",
+  email = "asha@example.com",
 ) {
-  // Sequential typing: concurrent userEvent typings race on re-renders.
   await user.type(screen.getByLabelText(/full name/i), "Asha Verma");
-  await user.type(screen.getByLabelText(/email address/i), "asha@example.com");
+  await user.type(screen.getByLabelText(/email address/i), email);
   await user.type(screen.getByLabelText(/^password/i), password);
 }
 
 describe("RegistrationPage", () => {
   it("renders labelled form controls including optional fields", () => {
     renderWithProviders(<RegistrationPage />, { route: "/register" });
+    expect(
+      screen.getByRole("heading", { level: 1, name: /create your account/i }),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText(/full name/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/email address/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^password/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/target role/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/experience level/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /create account/i })).toBeInTheDocument();
+  });
+
+  it("rejects invalid emails client-side without touching the API", async () => {
+    const user = userEvent.setup();
+    const registerSpy = vi.spyOn(api, "register");
+
+    renderWithProviders(<RegistrationPage />, { route: "/register" });
+
+    await fillForm(user, "super-secret-pass-123", "bad-email");
+    await user.click(screen.getByRole("button", { name: /create account/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/valid email/i);
+    expect(registerSpy).not.toHaveBeenCalled();
   });
 
   it("registers the account, signs the user in, and stores tokens", async () => {
@@ -40,6 +56,7 @@ describe("RegistrationPage", () => {
     renderWithProviders(<RegistrationPage />, { route: "/register" });
 
     await fillForm(user);
+    await user.selectOptions(screen.getByLabelText(/experience level/i), "fresher");
     await user.click(screen.getByRole("button", { name: /create account/i }));
 
     await waitFor(() => {
@@ -48,7 +65,7 @@ describe("RegistrationPage", () => {
         password: "super-secret-pass-123",
         full_name: "Asha Verma",
         target_role: null,
-        experience_level: null,
+        experience_level: "fresher",
       });
     });
     expect(loginSpy).toHaveBeenCalledWith("asha@example.com", "super-secret-pass-123");

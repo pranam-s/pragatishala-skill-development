@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>PragatiShala</title>
+  <rect width="64" height="64" rx="14" fill="#FAF7F2" />
+  <rect x="2" y="2" width="60" height="60" rx="12" stroke="#E4DDD2" stroke-width="2" />
+  <path d="M14 44L28 30L36 38L50 20" stroke="#B8421B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M40 20H50V30" stroke="#B8421B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="14" y="48" width="36" height="4" rx="2" fill="#0F5E59" />
+</svg>

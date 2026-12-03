@@ -10,7 +10,14 @@
 import type { ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { RegisterPayload } from "../api/client";
-import { api, clearTokens, getAccessToken, setTokens } from "../api/client";
+import {
+  ApiError,
+  api,
+  clearTokens,
+  getAccessToken,
+  getRefreshToken,
+  setTokens,
+} from "../api/client";
 import type { User } from "../api/types";
 
 interface AuthState {
@@ -22,7 +29,7 @@ interface AuthState {
   updateProfile: (
     payload: Partial<Pick<User, "full_name" | "target_role" | "experience_level">>,
   ) => Promise<User>;
-  logout: () => void;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -34,15 +41,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     async function bootstrap() {
-      if (!getAccessToken()) {
-        setInitializing(false);
+      if (!getAccessToken() && !getRefreshToken()) {
+        if (!cancelled) setInitializing(false);
         return;
       }
       try {
         const me = await api.me();
         if (!cancelled) setUser(me);
-      } catch {
-        clearTokens();
+      } catch (cause) {
+        if (
+          !cancelled &&
+          cause instanceof ApiError &&
+          (cause.status === 401 || cause.status === 403)
+        ) {
+          clearTokens();
+        }
       } finally {
         if (!cancelled) setInitializing(false);
       }
@@ -56,9 +69,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (email: string, password: string) => {
     const tokens = await api.login(email, password);
     setTokens(tokens);
-    const me = await api.me();
-    setUser(me);
-    return me;
+    try {
+      const me = await api.me();
+      setUser(me);
+      return me;
+    } catch (cause) {
+      clearTokens();
+      throw cause;
+    }
   }, []);
 
   const register = useCallback(async (payload: RegisterPayload) => {
@@ -66,9 +84,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Log the freshly created user in so they land on their dashboard.
     const tokens = await api.login(payload.email, payload.password);
     setTokens(tokens);
-    const me = await api.me();
-    setUser(me);
-    return created;
+    try {
+      const me = await api.me();
+      setUser(me);
+      return created;
+    } catch (cause) {
+      clearTokens();
+      throw cause;
+    }
   }, []);
 
   const updateProfile = useCallback(
@@ -80,9 +103,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const logout = useCallback(() => {
-    clearTokens();
-    setUser(null);
+  const logout = useCallback(async () => {
+    const refreshToken = getRefreshToken();
+    try {
+      if (getAccessToken() || refreshToken) {
+        await api.logout(refreshToken);
+      }
+    } catch {
+      // Best-effort server revocation; always clear local session state.
+    } finally {
+      clearTokens();
+      setUser(null);
+    }
   }, []);
 
   const value = useMemo<AuthState>(
