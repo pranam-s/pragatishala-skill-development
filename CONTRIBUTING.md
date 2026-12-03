@@ -1,23 +1,14 @@
 # Contributing
 
-Thanks for considering a contribution to PragatiShala. The bar for every
-change is the one the codebase already holds itself to.
+Contributions to PragatiShala are held to the same verification standard as the rest of the repository.
 
 ## Ground rules
 
-- **Accessibility is a release blocker.** Keyboard-navigable flows, labelled
-  controls, focus management, and status conveyed by more than colour are
-  required; nothing ships mouse-only.
-- **Tests stay offline and deterministic.** AI features are tested through
-  the rule-based fallback and mocked providers; a test that needs an API
-  key or network does not belong here.
-- **No hacks.** No placeholders, no stubs treated as done, no suppressed
-  warnings (`filterwarnings = ["error"]` is deliberate; the suite must
-  stay warning-free), no skipped tests.
-- **Layer boundaries hold.** Routers have no business logic; services own
-  rules; AI is a strategy behind the SkillEngine contract (ADR-0005).
-- **Schema changes** go through the startup upgrade runner (ADR-0008),
-  not a migration tool.
+Accessibility regressions are release blockers. Interactive controls must remain keyboard-navigable, properly labelled, and readable with assistive technology, passing `@axe-core/playwright` WCAG 2.1 AA checks without exemptions.
+
+Automated tests stay offline and deterministic. AI features are tested through the rule-based fallback and mocked HTTP transports, so tests requiring live API keys or external network access do not belong in the suite. Keep `filterwarnings = ["error"]` warning-free without suppressed warnings or skipped tests.
+
+Keep module boundaries intact: routers handle HTTP mapping only, `services.py` owns domain rules and persistence, and AI calls go through `SkillEngine` ([ADR 0005](docs/adr/0005-ai-fallback.md)). Additive schema updates go through `SCHEMA_UPGRADES` in `backend/app/database.py` ([ADR 0008](docs/adr/0008-startup-schema-upgrades.md)) until Alembic is introduced.
 
 ## Setup
 
@@ -26,31 +17,34 @@ cd backend && uv sync --all-groups
 cd frontend && npm ci
 ```
 
-## Quality gates (all required before a commit)
+## Quality gates
 
-Backend (from `backend/`):
+Run these checks locally before committing.
+
+From `backend/`:
 
 ```bash
 uv run ruff check app tests && uv run ruff format --check app tests
-uv run mypy                      # strict
+uv run mypy
 uv run deptry . && uv run vulture app --min-confidence 80
-uv run pytest                    # branch coverage ≥ 90% enforced
+uv run pytest
 ```
 
-Frontend (from `frontend/`):
+From `frontend/`:
 
 ```bash
 npm run lint
-npm run test
-npx knip --no-progress
+npm run typecheck
+npm run knip
+npm run test:coverage
 npm run build
+npm run test:e2e
 ```
 
 ## Commit style
 
-Conventional commits (`feat:`, `fix:`, `test:`, `docs:`, `chore(deps):`,
-`ci:`), one logical change per commit.
+Use conventional commits (`feat:`, `fix:`, `test:`, `docs:`, `chore(deps):`, `ci:`) with one logical change per commit.
 
 ## Security issues
 
-Do not open a public issue; use GitHub's private security advisory.
+Do not open a public issue for security vulnerabilities. Report them through GitHub's private security advisory form described in [SECURITY.md](SECURITY.md).
