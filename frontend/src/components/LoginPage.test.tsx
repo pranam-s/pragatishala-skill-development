@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { mockTokens, mockUser, renderWithProviders } from "../test/helpers";
 import LoginPage from "./LoginPage";

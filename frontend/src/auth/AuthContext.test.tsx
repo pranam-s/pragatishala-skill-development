@@ -1,12 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
-import { mockUser } from "../test/helpers";
-import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
 import { AuthProvider, useAuth } from "../auth/AuthContext";
 import ProtectedRoute from "../components/ProtectedRoute";
+import { mockUser } from "../test/helpers";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -18,9 +18,16 @@ function LogoutProbe() {
   return (
     <div>
       <span>{user ? `user:${user.email}` : "anonymous"}</span>
-      <button onClick={logout}>Log out</button>
+      <button type="button" onClick={logout}>
+        Log out
+      </button>
     </div>
   );
+}
+
+function Orphan() {
+  useAuth();
+  return null;
 }
 
 describe("AuthContext", () => {
@@ -94,14 +101,14 @@ describe("ProtectedRoute", () => {
   function renderAtRoute(route: string, element: React.ReactNode) {
     return render(
       <ChakraProvider value={defaultSystem}>
-      <AuthProvider>
-        <MemoryRouter initialEntries={[route]}>
-          <Routes>
-            <Route path="/login" element={<div>login page</div>} />
-            <Route path="/assessment" element={element} />
-          </Routes>
-        </MemoryRouter>
-      </AuthProvider>
+        <AuthProvider>
+          <MemoryRouter initialEntries={[route]}>
+            <Routes>
+              <Route path="/login" element={<div>login page</div>} />
+              <Route path="/assessment" element={element} />
+            </Routes>
+          </MemoryRouter>
+        </AuthProvider>
       </ChakraProvider>,
     );
   }
@@ -136,10 +143,6 @@ describe("ProtectedRoute", () => {
 
 describe("useAuth guard", () => {
   it("throws a helpful error when used outside AuthProvider", () => {
-    function Orphan() {
-      useAuth();
-      return null;
-    }
     expect(() => render(<Orphan />)).toThrow(/useAuth must be used inside/i);
   });
 });

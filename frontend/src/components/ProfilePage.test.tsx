@@ -1,13 +1,13 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
-import { mockUser } from "../test/helpers";
 import { AuthProvider } from "../auth/AuthContext";
-import ProtectedRoute from "./ProtectedRoute";
+import { mockUser } from "../test/helpers";
 import ProfilePage from "./ProfilePage";
+import ProtectedRoute from "./ProtectedRoute";
 
 afterEach(() => {
   vi.restoreAllMocks();
