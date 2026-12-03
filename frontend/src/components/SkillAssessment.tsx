@@ -238,6 +238,12 @@ export default function SkillAssessment() {
                         key={item.id}
                         type="button"
                         size="sm"
+                        whiteSpace="normal"
+                        h="auto"
+                        minH={8}
+                        py={1.5}
+                        textAlign="left"
+                        maxW="full"
                         variant={selected ? "solid" : "outline"}
                         bg={selected ? "#0F5E59" : "bg.panel"}
                         color={selected ? "#FFFFFF" : "fg"}

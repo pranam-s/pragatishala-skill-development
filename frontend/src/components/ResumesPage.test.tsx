@@ -81,12 +81,16 @@ describe("ResumesPage", () => {
     expect(
       await screen.findByRole("heading", { level: 2, name: "Backend CV" }),
     ).toBeInTheDocument();
+    expect(screen.getByText("Asha Verma - Backend Developer")).toBeInTheDocument();
+    expect(
+      screen.getByText("Python and FastAPI developer.", { selector: "p" }),
+    ).toBeInTheDocument();
     expect(screen.getByText(/Software Intern/)).toBeInTheDocument();
     expect(screen.getByText(/ABC Institute/)).toBeInTheDocument();
     expect(screen.getByText(/Task Tracker/)).toBeInTheDocument();
   });
 
-  it("edits and saves an existing resume via PATCH", async () => {
+  it("edits and saves an existing resume via PATCH while preserving experience, education, and projects", async () => {
     const user = userEvent.setup();
     const updateSpy = vi.spyOn(api, "updateResume").mockResolvedValue({
       ...sampleResume,
@@ -103,6 +107,7 @@ describe("ResumesPage", () => {
     await renderSignedIn([sampleResume]);
 
     const headlineInput = await screen.findByLabelText(/headline/i);
+    await waitFor(() => expect(headlineInput).toHaveValue("Asha Verma - Backend Developer"));
     await user.clear(headlineInput);
     await user.type(headlineInput, "Asha Verma - Senior Backend Engineer");
 
@@ -110,16 +115,43 @@ describe("ResumesPage", () => {
     await user.clear(titleInput);
     await user.type(titleInput, "Backend CV v2");
 
+    const summaryInput = screen.getByLabelText(/professional summary/i);
+    await user.clear(summaryInput);
+    await user.type(summaryInput, "Updated summary.");
+
+    const skillsInput = screen.getByLabelText(/edit skills/i);
+    await user.clear(skillsInput);
+    await user.type(skillsInput, "Python, PostgreSQL");
+
     await user.click(screen.getByRole("button", { name: /save resume/i }));
 
     await waitFor(() => {
       expect(updateSpy).toHaveBeenCalledWith(11, {
         title: "Backend CV v2",
-        content: expect.objectContaining({
+        content: {
           headline: "Asha Verma - Senior Backend Engineer",
-        }),
+          professional_summary: "Updated summary.",
+          skills: ["Python", "PostgreSQL"],
+          experience: sampleResume.content?.experience ?? [],
+          education: sampleResume.content?.education ?? [],
+          projects: sampleResume.content?.projects ?? [],
+        },
       });
     });
     expect(await screen.findByRole("status")).toHaveTextContent(/resume saved/i);
+  });
+
+  it("validates headline is non-empty before patching a resume", async () => {
+    const user = userEvent.setup();
+    const updateSpy = vi.spyOn(api, "updateResume");
+    await renderSignedIn([sampleResume]);
+
+    const headlineInput = await screen.findByLabelText(/headline/i);
+    await waitFor(() => expect(headlineInput).toHaveValue("Asha Verma - Backend Developer"));
+    await user.clear(headlineInput);
+    await user.click(screen.getByRole("button", { name: /save resume/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/headline cannot be empty/i);
+    expect(updateSpy).not.toHaveBeenCalled();
   });
 });

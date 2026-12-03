@@ -206,7 +206,9 @@ export default function RegistrationPage() {
           <Text fontSize="sm">
             Already have an account?{" "}
             <Link asChild color="#9A3412" fontWeight="semibold" textDecoration="underline">
-              <RouterLink to="/login">Sign in</RouterLink>
+              <RouterLink to="/login" state={location.state}>
+                Sign in
+              </RouterLink>
             </Link>
           </Text>
         </Stack>

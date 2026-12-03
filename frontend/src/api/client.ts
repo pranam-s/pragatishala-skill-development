@@ -308,6 +308,7 @@ export const api = {
       const headers = buildHeaders({ Accept: "text/event-stream" }, true, null);
       const response = await fetch(`${API_BASE_URL}/events`, { method: "GET", headers, signal });
       if (response.status === 401 && allowRefresh && getRefreshToken()) {
+        await response.body?.cancel().catch(() => undefined);
         const refreshed = await tryRefresh();
         if (refreshed) return connect(false);
       }
@@ -325,18 +326,31 @@ export const api = {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
-      while (!signal?.aborted) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const parts = buffer.split(/\r?\n\r?\n/);
-        buffer = parts.pop() ?? "";
-        for (const frame of parts) {
-          const parsed = parseSseFrame(frame);
-          if (parsed) {
-            onEvent(parsed);
+      try {
+        while (!signal?.aborted) {
+          const { done, value } = await reader.read();
+          if (done) {
+            buffer += decoder.decode();
+            if (buffer.trim()) {
+              for (const frame of buffer.split(/\r?\n\r?\n/)) {
+                const parsed = parseSseFrame(frame);
+                if (parsed) onEvent(parsed);
+              }
+            }
+            break;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split(/\r?\n\r?\n/);
+          buffer = parts.pop() ?? "";
+          for (const frame of parts) {
+            const parsed = parseSseFrame(frame);
+            if (parsed) {
+              onEvent(parsed);
+            }
           }
         }
+      } finally {
+        await reader.cancel().catch(() => undefined);
       }
     } catch (error) {
       if (signal?.aborted) return;

@@ -230,6 +230,59 @@ describe("api client", () => {
     ]);
   });
 
+  it("parses CRLF SSE framing, refreshes on 401, and suppresses abort errors", async () => {
+    setTokens({ access_token: "expired-sse", refresh_token: "ref-sse" });
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            'data: {"type":"resume.completed","message":"Resume #2 drafted","payload":{"resume_id":2}}\r\n\r\n',
+          ),
+        );
+        controller.close();
+      },
+    });
+    let eventsCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/auth/refresh")) {
+        return jsonBody({
+          token_type: "bearer",
+          access_token: "fresh-sse",
+          refresh_token: "ref-sse-2",
+          expires_in: 60,
+        });
+      }
+      eventsCalls += 1;
+      if (eventsCalls === 1) {
+        return Promise.resolve(new Response(null, { status: 401 }));
+      }
+      return Promise.resolve(
+        new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+      );
+    });
+
+    const events: PlatformEvent[] = [];
+    const onError = vi.fn();
+    await api.subscribeEvents({ onEvent: (e) => events.push(e), onError });
+
+    expect(events).toEqual([
+      {
+        type: "resume.completed",
+        message: "Resume #2 drafted",
+        payload: { resume_id: 2 },
+      },
+    ]);
+    expect(onError).not.toHaveBeenCalled();
+
+    const controller = new AbortController();
+    controller.abort();
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new DOMException("Aborted", "AbortError"));
+    await api.subscribeEvents({ onEvent: vi.fn(), onError, signal: controller.signal });
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it("clears tokens on clearTokens", () => {
     setTokens({ access_token: "a", refresh_token: "r" });
     clearTokens();

@@ -11,10 +11,11 @@ import { useAuth } from "../auth/AuthContext";
  */
 export default function ActivityStatus() {
   const { user } = useAuth();
+  const userId = user?.id ?? null;
   const [latestEvent, setLatestEvent] = useState<PlatformEvent | null>(null);
 
   useEffect(() => {
-    if (!user) {
+    if (userId === null) {
       setLatestEvent(null);
       return;
     }
@@ -63,7 +64,7 @@ export default function ActivityStatus() {
         clearTimeout(retryTimer);
       }
     };
-  }, [user]);
+  }, [userId]);
 
   if (!user) {
     return null;

@@ -212,6 +212,12 @@ export default function LearningPathPage() {
                       key={item.id}
                       type="button"
                       size="sm"
+                      whiteSpace="normal"
+                      h="auto"
+                      minH={8}
+                      py={1.5}
+                      textAlign="left"
+                      maxW="full"
                       variant={selected ? "solid" : "outline"}
                       bg={selected ? "#0F5E59" : "bg.panel"}
                       color={selected ? "#FFFFFF" : "fg"}
@@ -291,7 +297,7 @@ export default function LearningPathPage() {
                             ({ key: resKey, item: resource }) => {
                               const safeUrl = safeHttpUrl(resource);
                               return (
-                                <List.Item key={resKey}>
+                                <List.Item key={resKey} minW={0} overflowWrap="anywhere">
                                   {safeUrl ? (
                                     <Link
                                       href={safeUrl}
@@ -299,11 +305,14 @@ export default function LearningPathPage() {
                                       rel="noopener noreferrer"
                                       color="#9A3412"
                                       textDecoration="underline"
+                                      overflowWrap="anywhere"
                                     >
                                       {resource}
                                     </Link>
                                   ) : (
-                                    <Text as="span">{resource}</Text>
+                                    <Text as="span" overflowWrap="anywhere">
+                                      {resource}
+                                    </Text>
                                   )}
                                 </List.Item>
                               );

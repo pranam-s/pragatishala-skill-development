@@ -136,7 +136,9 @@ export default function LoginPage() {
           <Text fontSize="sm">
             New here?{" "}
             <Link asChild color="#9A3412" fontWeight="semibold" textDecoration="underline">
-              <RouterLink to="/register">Create an account</RouterLink>
+              <RouterLink to="/register" state={location.state}>
+                Create an account
+              </RouterLink>
             </Link>
           </Text>
         </Stack>

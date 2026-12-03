@@ -4,9 +4,17 @@ import os from "node:os";
 import path from "node:path";
 
 const dbPath = path.join(os.tmpdir(), "pragatishala-playwright-e2e.db");
-for (const suffix of ["", "-wal", "-shm"]) {
-  rmSync(`${dbPath}${suffix}`, { force: true });
+function cleanupTempDb() {
+  for (const suffix of ["", "-wal", "-shm"]) {
+    try {
+      rmSync(`${dbPath}${suffix}`, { force: true });
+    } catch {
+      // Ignore transient file-lock errors during shutdown.
+    }
+  }
 }
+
+cleanupTempDb();
 
 const backendDir = path.resolve(import.meta.dirname, "../../backend");
 const databaseUrl = `sqlite+aiosqlite:///${dbPath.replaceAll("\\", "/")}`;
@@ -36,5 +44,6 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 }
 
 child.on("exit", (code) => {
+  cleanupTempDb();
   process.exit(code ?? 0);
 });

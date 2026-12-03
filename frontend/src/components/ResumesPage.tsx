@@ -369,6 +369,12 @@ export default function ResumesPage() {
                         key={item.id}
                         type="button"
                         size="sm"
+                        whiteSpace="normal"
+                        h="auto"
+                        minH={8}
+                        py={1.5}
+                        textAlign="left"
+                        maxW="full"
                         variant={isSelected ? "solid" : "outline"}
                         bg={isSelected ? "#0F5E59" : "bg.panel"}
                         color={isSelected ? "#FFFFFF" : "fg"}
@@ -423,6 +429,17 @@ export default function ResumesPage() {
 
               {selected.content ? (
                 <Stack gap={5}>
+                  <Stack gap={1.5}>
+                    <Text fontWeight="semibold" fontSize="lg" color="fg">
+                      {selected.content.headline}
+                    </Text>
+                    {selected.content.professional_summary ? (
+                      <Text color="fg.muted" whiteSpace="pre-line">
+                        {selected.content.professional_summary}
+                      </Text>
+                    ) : null}
+                  </Stack>
+
                   {selected.content.skills.length ? (
                     <Stack gap={2}>
                       <Heading as="h3" size="md">

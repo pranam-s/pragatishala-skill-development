@@ -42,6 +42,31 @@ describe("App", () => {
     ).toBeInTheDocument();
   });
 
+  it("preserves state.from across the login-to-register link", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "register").mockResolvedValue(mockUser);
+    vi.spyOn(api, "login").mockResolvedValue(mockTokens);
+    vi.spyOn(api, "me").mockResolvedValue(mockUser);
+    vi.spyOn(api, "listResumes").mockResolvedValue([]);
+    vi.spyOn(api, "subscribeEvents").mockResolvedValue(undefined);
+
+    renderWithProviders(<App />, { route: "/resumes" });
+
+    expect(await screen.findByRole("heading", { level: 1, name: /sign in/i })).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: /create an account/i }));
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: /create your account/i }),
+    ).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/email address/i), "asha@example.com");
+    await user.type(screen.getByLabelText(/^password/i), "super-secret-pass-123");
+    await user.click(screen.getByRole("button", { name: /create account/i }));
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: /resume builder/i }),
+    ).toBeInTheDocument();
+  });
+
   it("renders an accessible 404 page on unknown routes", async () => {
     renderWithProviders(<App />, { route: "/does-not-exist" });
     expect(
