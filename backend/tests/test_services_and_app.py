@@ -196,6 +196,22 @@ async def test_lifespan_configures_engine_and_tables(client) -> None:
     async with app.router.lifespan_context(app):
         assert isinstance(app.state.skill_engine, SkillEngine)
         assert app.state.skill_engine.provider_name == RULE_BASED
+        assert not app.state.http_client.is_closed
+    assert app.state.http_client.is_closed
+
+
+async def test_lifespan_closes_http_client_on_startup_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.ai.provider import AIError
+
+    fresh = _fresh_app(tmp_path, monkeypatch, debug=False)
+    monkeypatch.setenv("PRAGATISHALA_AI_PROVIDER", "openai")
+    get_settings.cache_clear()
+    with pytest.raises(AIError, match="PRAGATISHALA_OPENAI_API_KEY"):
+        async with fresh.router.lifespan_context(fresh):
+            pass  # pragma: no cover
+    assert fresh.state.http_client.is_closed
 
 
 async def test_market_cold_start_race_serves_winner_row(

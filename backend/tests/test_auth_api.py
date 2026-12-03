@@ -341,3 +341,58 @@ async def test_auth_me_token_with_non_numeric_subject(client) -> None:
     )
     response = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 401
+
+
+async def test_concurrent_refresh_rotation_allows_only_one_and_revokes_family(client) -> None:
+    import asyncio
+
+    from app.database import get_session_factory
+    from app.schemas import TokenPair
+    from app.services import InvalidCredentialsError, rotate_refresh_token
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    await register_user(client)
+    login = await client.post(
+        "/api/v1/auth/login",
+        data={"username": "user1@example.com", "password": "super-secret-pass-123"},
+    )
+    refresh_token = login.json()["refresh_token"]
+
+    barrier = asyncio.Barrier(2)
+    orig_get = AsyncSession.get
+
+    async def synced_get(self: AsyncSession, entity: object, ident: object, **kw: object) -> object:
+        res = await orig_get(self, entity, ident, **kw)  # type: ignore[arg-type]
+        if getattr(entity, "__name__", "") == "RefreshToken":
+            await barrier.wait()
+        return res
+
+    factory = get_session_factory()
+
+    async def call() -> TokenPair:
+        async with factory() as session:
+            return await rotate_refresh_token(session, refresh_token)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(AsyncSession, "get", synced_get)
+        results = await asyncio.gather(call(), call(), return_exceptions=True)
+
+    winners = [r for r in results if isinstance(r, TokenPair)]
+    losers = [r for r in results if isinstance(r, InvalidCredentialsError)]
+    assert len(winners) == 1
+    assert len(losers) == 1
+
+    # The loser's conditional update failed and revoked the user's token family.
+    after = await client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": winners[0].refresh_token}
+    )
+    assert after.status_code == 401
+
+
+async def test_logout_non_numeric_refresh_subject_is_safe_noop(client) -> None:
+    settings = get_settings()
+    token = _create_token(
+        "admin", "refresh", timedelta(minutes=5), settings.jwt_secret_key, settings.jwt_algorithm
+    )
+    response = await client.post("/api/v1/auth/logout", json={"refresh_token": token})
+    assert response.status_code == 204

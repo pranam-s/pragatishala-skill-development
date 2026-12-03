@@ -67,10 +67,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Start up: configure the AI engine and create tables; dispose on shutdown."""
     settings = get_settings()
     http_client = httpx.AsyncClient(timeout=settings.ai_timeout_seconds)
-    app.state.http_client = http_client
-    app.state.skill_engine = SkillEngine(build_provider(settings, client=http_client))
-    await init_db()
     try:
+        app.state.http_client = http_client
+        app.state.skill_engine = SkillEngine(build_provider(settings, client=http_client))
+        await init_db()
         yield
     finally:
         await http_client.aclose()

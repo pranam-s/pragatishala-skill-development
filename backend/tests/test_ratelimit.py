@@ -212,6 +212,12 @@ async def test_cached_market_reads_do_not_consume_generation_bucket(client, monk
         params={"role": "Data Analyst", "refresh": "true"},
     )
     assert refresh_blocked.status_code == 429
+    short_refresh_blocked = await client.get(
+        "/api/v1/market/insights",
+        headers=headers,
+        params={"role": "Data Analyst", "refresh": "t"},
+    )
+    assert short_refresh_blocked.status_code == 429
 
 
 async def test_cached_market_read_refunds_slot_when_bucket_has_capacity(

@@ -194,7 +194,9 @@ def _allow_cached_market_probe(scope: Scope) -> bool:
     ):
         return False
     query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
-    return not any(val.lower() in {"1", "true", "yes", "on"} for val in query.get("refresh", ()))
+    return not any(
+        val.lower() in {"1", "true", "t", "yes", "y", "on"} for val in query.get("refresh", ())
+    )
 
 
 def refund_current_request(request: Request) -> None:

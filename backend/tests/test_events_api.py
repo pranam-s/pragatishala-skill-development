@@ -5,6 +5,7 @@ instead of through httpx (whose ASGI transport buffers whole responses).
 """
 
 import asyncio
+import gc
 import json
 from types import SimpleNamespace
 
@@ -142,3 +143,39 @@ async def test_stateless_sse_auth_closes_db_session_before_streaming(
     user = await get_current_user_stateless(token)
     assert user.email == "user1@example.com"
     assert closed_flags == [True]  # session closed before endpoint returns StreamingResponse
+
+
+async def test_stream_early_close_cancel_and_gc_clean_up_subscriber(
+    bus_client: tuple[object, object],
+) -> None:
+    client, bus = bus_client
+    headers = await login_headers(client)
+    user_id = (await client.get("/api/v1/users/me", headers=headers)).json()["id"]
+    user = SimpleNamespace(id=user_id)
+
+    # Closing before the first anext() must still release the subscriber slot,
+    # be idempotent, and make subsequent iteration terminate immediately.
+    resp = await stream_events(user, bus)
+    assert len(bus._subscribers[user_id]) == 1
+    await resp.body_iterator.aclose()  # type: ignore[attr-defined]
+    await resp.body_iterator.aclose()  # type: ignore[attr-defined]
+    assert [chunk async for chunk in resp.body_iterator] == []
+    assert user_id not in bus._subscribers
+
+    # Cancelling while suspended on queue.get() must release immediately.
+    resp2 = await stream_events(user, bus)
+    stream2 = resp2.body_iterator
+    assert await anext(stream2) == ": connected\n\n"
+    task = asyncio.create_task(anext(stream2))
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert user_id not in bus._subscribers
+
+    # Even if never iterated or closed explicitly, GC finalizes the subscription.
+    _resp3 = await stream_events(user, bus)
+    assert len(bus._subscribers[user_id]) == 1
+    del _resp3
+    gc.collect()
+    assert user_id not in bus._subscribers
