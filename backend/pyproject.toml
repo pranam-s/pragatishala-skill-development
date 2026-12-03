@@ -16,7 +16,7 @@ dependencies = [
     "pyjwt>=2.14.0",
     "python-multipart>=0.0.32",
     "sqlalchemy[asyncio]>=2.0.52",
-    "uvicorn[standard]>=0.52.4",
+    "uvicorn[standard]>=0.55.0",
 ]
 
 [project.optional-dependencies]
