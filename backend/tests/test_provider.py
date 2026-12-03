@@ -71,6 +71,14 @@ def test_extract_array_raises() -> None:
         _extract_json_object("[1, 2, 3]")
 
 
+def test_extract_non_dict_parsed_json_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    import json as json_mod
+
+    monkeypatch.setattr(json_mod, "loads", lambda _s: [1, 2, 3])
+    with pytest.raises(AIError, match="did not contain a JSON object"):
+        _extract_json_object("{123}")
+
+
 def test_extract_fenced_without_newline() -> None:
     assert _extract_json_object('```{"a": 1}```') == {"a": 1}
 
@@ -266,3 +274,67 @@ async def test_anthropic_timeout_raises_ai_error(monkeypatch: pytest.MonkeyPatch
     _patch_http(monkeypatch, handler)
     with pytest.raises(AIError, match="request failed"):
         await _anthropic_provider().complete_json("sys", "usr", _Box)
+
+
+async def test_providers_raise_ai_error_on_non_json_200(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_http(
+        monkeypatch,
+        lambda request: httpx.Response(200, text="<html>502 Bad Gateway</html>"),
+    )
+    with pytest.raises(AIError, match="request failed"):
+        await _openai_provider().complete_json("sys", "usr", _Box)
+    with pytest.raises(AIError, match="request failed"):
+        await _anthropic_provider().complete_json("sys", "usr", _Box)
+
+
+async def test_providers_raise_ai_error_on_non_dict_json_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_http(monkeypatch, lambda request: httpx.Response(200, json=["not", "a", "dict"]))
+    with pytest.raises(AIError, match="unexpected body"):
+        await _openai_provider().complete_json("sys", "usr", _Box)
+
+
+async def test_providers_raise_ai_error_on_null_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_http(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"choices": [{"message": {"content": None}}]}),
+    )
+    with pytest.raises(AIError, match="unexpected body"):
+        await _openai_provider().complete_json("sys", "usr", _Box)
+
+    _patch_http(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"content": [{"type": "text", "text": None}]}),
+    )
+    with pytest.raises(AIError, match="unexpected body"):
+        await _anthropic_provider().complete_json("sys", "usr", _Box)
+
+
+async def test_shared_client_and_anthropic_max_tokens() -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = request.read()
+        if "anthropic" in str(request.url):
+            return httpx.Response(
+                200, json={"content": [{"type": "text", "text": '{"summary": "ok"}'}]}
+            )
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": '{"summary": "ok"}'}}]}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as shared:
+        openai_p = build_provider(
+            _settings(ai_provider="openai", openai_api_key=SECRET), client=shared
+        )
+        anthropic_p = build_provider(
+            _settings(ai_provider="anthropic", anthropic_api_key=SECRET), client=shared
+        )
+        assert openai_p is not None and anthropic_p is not None
+        assert (await openai_p.complete_json("sys", "usr", _Box)).summary == "ok"  # type: ignore[attr-defined]
+        assert (await anthropic_p.complete_json("sys", "usr", _Box)).summary == "ok"  # type: ignore[attr-defined]
+        assert b'"max_tokens":4096' in captured["body"].replace(b" ", b"")
+        assert not shared.is_closed

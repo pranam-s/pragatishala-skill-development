@@ -9,10 +9,12 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from app.events import MAX_SUBSCRIBERS_PER_USER
 from app.routers.events import stream_events
+from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
-from tests.conftest import login_headers, register_user
+from tests.conftest import login_headers
 
 
 async def test_stream_requires_auth(bus_client: tuple[object, object]) -> None:
@@ -25,7 +27,6 @@ async def test_stream_yields_events_and_cleans_up(
     bus_client: tuple[object, object],
 ) -> None:
     client, bus = bus_client
-    await register_user(client)
     headers = await login_headers(client)
     user_id = (await client.get("/api/v1/users/me", headers=headers)).json()["id"]
     user = SimpleNamespace(id=user_id)
@@ -65,7 +66,6 @@ async def test_keepalive_comment_on_idle(
 
     get_settings.cache_clear()
     client, bus = bus_client
-    await register_user(client)
     headers = await login_headers(client)
     user_id = (await client.get("/api/v1/users/me", headers=headers)).json()["id"]
 
@@ -79,3 +79,66 @@ async def test_keepalive_comment_on_idle(
 
     await stream.aclose()
     assert user_id not in bus._subscribers
+
+
+async def test_stream_sanitizes_crlf_and_enforces_per_user_cap(
+    bus_client: tuple[object, object],
+) -> None:
+    client, bus = bus_client
+    headers = await login_headers(client)
+    user_id = (await client.get("/api/v1/users/me", headers=headers)).json()["id"]
+    user = SimpleNamespace(id=user_id)
+
+    streams = []
+    for _ in range(MAX_SUBSCRIBERS_PER_USER):
+        resp = await stream_events(user, bus)
+        stream = resp.body_iterator
+        assert await asyncio.wait_for(anext(stream), timeout=5) == ": connected\n\n"
+        streams.append(stream)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await stream_events(user, bus)
+    assert exc_info.value.status_code == 429
+
+    # Sanitization: CR/LF in event type cannot inject extra SSE fields.
+    first_stream = streams[0]
+    await bus.publish(user_id, {"type": "bad\r\nevent: injected", "message": "ok"})
+    frame = await asyncio.wait_for(anext(first_stream), timeout=5)
+    assert frame.startswith("id: 1\nevent: badevent: injected\ndata: ")
+
+    for s in streams:
+        await s.aclose()
+    assert user_id not in bus._subscribers
+
+
+async def test_stateless_sse_auth_closes_db_session_before_streaming(
+    bus_client: tuple[object, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.database import get_session_factory
+    from app.deps import get_current_user_stateless
+
+    client, _bus = bus_client
+    headers = await login_headers(client)
+    token = headers["Authorization"].removeprefix("Bearer ")
+
+    factory = get_session_factory()
+    closed_flags: list[bool] = []
+
+    class _TrackingSession:
+        def __init__(self, inner: object) -> None:
+            self._inner = inner
+
+        async def __aenter__(self) -> object:
+            return await self._inner.__aenter__()  # type: ignore[attr-defined]
+
+        async def __aexit__(self, *args: object) -> None:
+            await self._inner.__aexit__(*args)  # type: ignore[attr-defined]
+            closed_flags.append(True)
+
+    monkeypatch.setattr(
+        "app.deps.get_session_factory",
+        lambda: lambda: _TrackingSession(factory()),
+    )
+    user = await get_current_user_stateless(token)
+    assert user.email == "user1@example.com"
+    assert closed_flags == [True]  # session closed before endpoint returns StreamingResponse
