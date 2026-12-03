@@ -198,8 +198,9 @@ export default function SkillAssessment() {
                     _active={{ bg: "#7C2D12" }}
                     size="lg"
                     loading={busy}
+                    loadingText="Analysing…"
                   >
-                    {busy ? "Analysing…" : "Assess my skills"}
+                    Assess my skills
                   </Button>
                 </div>
               </Stack>

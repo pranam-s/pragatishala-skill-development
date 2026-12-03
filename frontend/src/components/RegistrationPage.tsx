@@ -196,9 +196,10 @@ export default function RegistrationPage() {
                 _active={{ bg: "#7C2D12" }}
                 size="lg"
                 loading={busy}
+                loadingText="Creating account…"
                 width="full"
               >
-                {busy ? "Creating account…" : "Create account"}
+                Create account
               </Button>
             </Stack>
           </form>

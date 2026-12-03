@@ -69,7 +69,7 @@ test.describe("PragatiShala E2E journey & WCAG 2.1 AA compliance", () => {
       );
     await page.getByRole("button", { name: /assess my skills/i }).click();
 
-    await expect(page.getByRole("heading", { name: /Assessment #1 results/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Assessment #\d+ results/i })).toBeVisible();
     await expect(page.getByText(/Engine: offline rule-based/i)).toBeVisible();
     await expect(page.getByRole("heading", { name: /recommended roles/i })).toBeVisible();
     await expect(page.getByRole("group", { name: /saved assessments/i })).toBeVisible();
@@ -114,11 +114,21 @@ test.describe("PragatiShala E2E journey & WCAG 2.1 AA compliance", () => {
     await expect(page.getByRole("heading", { level: 1, name: /market insights/i })).toBeVisible();
 
     await page.getByRole("button", { name: /get insights/i }).click();
+    await expect(page.getByText(/Loaded .* insights/i)).toBeVisible();
     await expect(page.getByText(/Demand:/i)).toBeVisible();
     await expect(page.getByText("Fresh analysis", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: /typical employers/i })).toBeVisible();
 
-    await page.getByRole("button", { name: /refresh analysis/i }).click();
+    await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.url().includes("/api/v1/market/insights") &&
+          res.url().includes("refresh=true") &&
+          res.status() === 200,
+      ),
+      page.getByRole("button", { name: /refresh analysis/i }).click(),
+    ]);
+    await expect(page.getByText(/Loaded .* insights/i)).toBeVisible();
     await expect(page.getByText(/Demand:/i)).toBeVisible();
     await expectZeroAxeViolations(page, "MarketInsightsPage");
 

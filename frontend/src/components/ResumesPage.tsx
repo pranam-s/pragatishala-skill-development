@@ -329,8 +329,9 @@ export default function ResumesPage() {
                     _active={{ bg: "#7C2D12" }}
                     size="lg"
                     loading={generating}
+                    loadingText="Drafting…"
                   >
-                    {generating ? "Drafting…" : "Draft resume"}
+                    Draft resume
                   </Button>
                 </div>
               </Stack>
@@ -621,8 +622,9 @@ export default function ResumesPage() {
                           color="#FFFFFF"
                           _hover={{ bg: "#0C4C48" }}
                           loading={saving}
+                          loadingText="Saving…"
                         >
-                          {saving ? "Saving…" : "Save resume"}
+                          Save resume
                         </Button>
                       </div>
                     </Stack>

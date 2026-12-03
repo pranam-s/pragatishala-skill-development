@@ -174,8 +174,9 @@ export default function ProfilePage() {
                 _hover={{ bg: "#9A3412" }}
                 _active={{ bg: "#7C2D12" }}
                 loading={busy}
+                loadingText="Saving…"
               >
-                {busy ? "Saving…" : "Save changes"}
+                Save changes
               </Button>
             </Stack>
           </form>

@@ -179,8 +179,9 @@ export default function LearningPathPage() {
                 size="lg"
                 onClick={handleGenerate}
                 loading={busy}
+                loadingText="Generating…"
               >
-                {busy ? "Generating…" : path ? "Regenerate my path" : "Generate my learning path"}
+                {path ? "Regenerate my path" : "Generate my learning path"}
               </Button>
             </Flex>
 

@@ -149,8 +149,9 @@ export default function MarketInsightsPage() {
                     _hover={{ bg: "#9A3412" }}
                     _active={{ bg: "#7C2D12" }}
                     loading={busy}
+                    loadingText="Loading…"
                   >
-                    {busy ? "Loading…" : "Get insights"}
+                    Get insights
                   </Button>
 
                   <Button

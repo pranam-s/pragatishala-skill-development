@@ -126,9 +126,10 @@ export default function LoginPage() {
                 _active={{ bg: "#7C2D12" }}
                 size="lg"
                 loading={busy}
+                loadingText="Signing in…"
                 width="full"
               >
-                {busy ? "Signing in…" : "Sign in"}
+                Sign in
               </Button>
             </Stack>
           </form>
