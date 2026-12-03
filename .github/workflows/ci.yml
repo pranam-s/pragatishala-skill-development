@@ -4,10 +4,18 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name != 'main' && github.event_name != 'workflow_dispatch' }}
 
 jobs:
   backend:
-    name: Backend (ruff, mypy, pytest)
+    name: Backend (ruff, mypy, deptry, vulture, pytest)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -22,10 +30,10 @@ jobs:
           enable-cache: true
 
       - name: Set up Python
-        run: uv python install 3.13
+        run: uv python install
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --all-groups
 
       - name: Ruff lint
         run: uv run ruff check app tests
@@ -36,13 +44,19 @@ jobs:
       - name: mypy (strict)
         run: uv run mypy
 
+      - name: Unused/missing dependencies (deptry)
+        run: uv run deptry .
+
+      - name: Dead code check (vulture)
+        run: uv run vulture app --min-confidence 80
+
       - name: Tests with coverage
         env:
           PRAGATISHALA_JWT_SECRET_KEY: ci-secret-0123456789abcdef-ci-secret
         run: uv run pytest
 
   frontend:
-    name: Frontend (eslint, tsc, vitest)
+    name: Frontend (biome, tsc, knip, vitest, build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -53,18 +67,24 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
         run: npm ci
 
-      - name: ESLint
+      - name: Biome lint and format check
         run: npm run lint
 
-      - name: Type check and build
-        run: npm run build
+      - name: Type check
+        run: npm run typecheck
 
-      - name: Tests
-        run: npm run test
+      - name: Dead code and unused dependencies (knip)
+        run: npm run knip
+
+      - name: Tests with coverage
+        run: npm run test:coverage
+
+      - name: Production build
+        run: npm run build
