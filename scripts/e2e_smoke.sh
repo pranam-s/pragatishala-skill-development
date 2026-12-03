@@ -111,8 +111,20 @@ printf '%s' "$MARKET3" | json "['cached']" | grep -q "False" || fail "market ref
 printf '%s' "$MARKET3" | json "['model_used']" >/dev/null || fail "market response missing model_used"
 
 echo "== refresh =="
-curl -sf -X POST "$BASE/auth/refresh" -H "Content-Type: application/json" \
-  -d "{\"refresh_token\":\"$REFRESH\"}" | json "['access_token']" >/dev/null || fail "refresh"
+REFRESHED=$(curl -sf -X POST "$BASE/auth/refresh" -H "Content-Type: application/json" \
+  -d "{\"refresh_token\":\"$REFRESH\"}")
+printf '%s' "$REFRESHED" | json "['access_token']" >/dev/null || fail "refresh"
+REFRESH2=$(printf '%s' "$REFRESHED" | json "['refresh_token']")
+
+echo "   reused refresh token rejected (expect 401)"
+CODE=$(status_of -X POST "$BASE/auth/refresh" -H "Content-Type: application/json" \
+  -d "{\"refresh_token\":\"$REFRESH\"}")
+[ "$CODE" = "401" ] || fail "reused refresh returned $CODE"
+
+echo "== logout =="
+CODE=$(status_of -X POST "$BASE/auth/logout" -H "Content-Type: application/json" \
+  -d "{\"refresh_token\":\"$REFRESH2\"}")
+[ "$CODE" = "204" ] || fail "logout returned $CODE"
 
 echo "   tampered refresh token rejected (expect 401)"
 CODE=$(status_of -X POST "$BASE/auth/refresh" -H "Content-Type: application/json" \

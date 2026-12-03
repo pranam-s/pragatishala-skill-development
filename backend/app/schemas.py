@@ -1,9 +1,9 @@
 """Pydantic API schemas."""
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 
 # --------------------------------------------------------------------------
 # Auth
@@ -48,6 +48,12 @@ class RefreshRequest(BaseModel):
     refresh_token: str
 
 
+class LogoutRequest(BaseModel):
+    """Optional payload for the logout endpoint."""
+
+    refresh_token: str | None = None
+
+
 # --------------------------------------------------------------------------
 # Users
 # --------------------------------------------------------------------------
@@ -59,6 +65,14 @@ class UserUpdate(BaseModel):
     full_name: str | None = Field(default=None, max_length=200)
     target_role: str | None = Field(default=None, max_length=120)
     experience_level: Literal["fresher", "student", "junior", "mid", "senior"] | None = None
+
+    @field_validator("full_name")
+    @classmethod
+    def _validate_full_name(cls, value: str | None) -> str:
+        if value is None:
+            msg = "full_name cannot be null"
+            raise ValueError(msg)
+        return value.strip()
 
 
 # --------------------------------------------------------------------------
@@ -89,7 +103,9 @@ class AssessmentResult(BaseModel):
 class AssessmentCreate(BaseModel):
     """Payload to run a skill assessment."""
 
-    input_text: str = Field(min_length=20, max_length=8000)
+    input_text: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=20, max_length=8000)
+    ]
     target_role: str | None = Field(default=None, max_length=120)
 
 
@@ -159,20 +175,30 @@ class LearningPathRead(BaseModel):
 class ResumeContent(BaseModel):
     """Structured resume document."""
 
-    headline: str
-    professional_summary: str
-    skills: list[str]
-    experience: list[dict[str, str]]
-    education: list[dict[str, str]]
-    projects: list[dict[str, str]] = []
+    headline: str = Field(min_length=1, max_length=300)
+    professional_summary: str = Field(max_length=4000)
+    skills: list[Annotated[str, Field(max_length=100)]] = Field(max_length=50)
+    experience: list[
+        dict[Annotated[str, Field(max_length=64)], Annotated[str, Field(max_length=8000)]]
+    ] = Field(max_length=30)
+    education: list[
+        dict[Annotated[str, Field(max_length=64)], Annotated[str, Field(max_length=2000)]]
+    ] = Field(max_length=20)
+    projects: list[
+        dict[Annotated[str, Field(max_length=64)], Annotated[str, Field(max_length=4000)]]
+    ] = Field(default_factory=list, max_length=30)
 
 
 class ResumeGenerateRequest(BaseModel):
     """Payload to draft a resume with AI assistance."""
 
     title: str = Field(default="My resume", max_length=200)
-    target_role: str = Field(max_length=120)
-    skills: list[str] = Field(default_factory=list, max_length=30)
+    target_role: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
+    ]
+    skills: list[Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)]] = Field(
+        default_factory=list, max_length=30
+    )
     experience_text: str = Field(default="", max_length=8000)
     education_text: str = Field(default="", max_length=2000)
     projects_text: str = Field(default="", max_length=4000)

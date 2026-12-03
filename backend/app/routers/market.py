@@ -1,10 +1,13 @@
 """Market analysis endpoints (Phase 2)."""
 
+from typing import Annotated
+
 from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import StringConstraints
 
 from app.config import get_settings
 from app.deps import CurrentUser, EngineDep, SessionDep
-from app.ratelimit import SlidingWindowLimiter
+from app.ratelimit import SlidingWindowLimiter, refund_current_request
 from app.schemas import MarketInsightsRead
 from app.services import get_market_insights
 
@@ -22,7 +25,11 @@ async def insights(
     current_user: CurrentUser,
     session: SessionDep,
     engine: EngineDep,
-    role: str = Query(min_length=2, max_length=120),
+    role: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=2, max_length=120),
+        Query(),
+    ],
     refresh: bool = Query(
         False,
         description="Bypass the cache and regenerate the analysis for this role.",
@@ -37,9 +44,25 @@ async def insights(
     """
     if refresh:
         _check_refresh_budget(request, current_user.id)
+
+    def enforce_generation_limit_on_miss() -> None:
+        retry_after = getattr(request.state, "_rate_limit_blocked_retry_after", None)
+        if retry_after is not None:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many requests",
+                headers={"Retry-After": str(retry_after)},
+            )
+
     insights, engine_used, refreshed_at, cached, model_used = await get_market_insights(
-        session, engine, role, refresh=refresh
+        session,
+        engine,
+        role,
+        refresh=refresh,
+        on_cache_miss=enforce_generation_limit_on_miss,
     )
+    if cached:
+        refund_current_request(request)
     return MarketInsightsRead(
         role=insights.role,
         insights=insights,

@@ -102,15 +102,6 @@ SKILLS: tuple[SkillDef, ...] = (
     SkillDef("React Native", "mobile", (), 6),
 )
 
-_ALIAS_INDEX: dict[str, SkillDef] = {
-    key.lower(): skill for skill in SKILLS for key in (skill.name, *skill.aliases)
-}
-
-
-def find_skill(token: str) -> SkillDef | None:
-    """Look up a skill by canonical name or alias (case-insensitive)."""
-    return _ALIAS_INDEX.get(token.strip().lower())
-
 
 @dataclass(frozen=True)
 class RoleProfile:
@@ -196,17 +187,31 @@ _FALLBACK_ROLE = RoleProfile(
 def role_profile(role: str | None) -> RoleProfile:
     """Match a free-text role to the closest known role family.
 
-    Falls back to a generic technology profile when nothing matches.
+    Exact matches on ``title`` win first, then exact matches on
+    ``related_titles``, and finally token overlap across both ``title`` and
+    ``related_titles``. Falls back to a generic technology profile when
+    nothing matches.
     """
     if not role:
         return _FALLBACK_ROLE
-    needle = role.lower().strip()
+    needle = " ".join(role.lower().split())
+    if not needle:
+        return _FALLBACK_ROLE
+    for profile in ROLE_PROFILES:
+        if profile.title.lower() == needle:
+            return profile
+    for profile in ROLE_PROFILES:
+        if any(title.lower() == needle for title in profile.related_titles):
+            return profile
+
+    role_tokens = set(needle.split())
     best: RoleProfile | None = None
     best_score = 0
     for profile in ROLE_PROFILES:
-        title_tokens = set(profile.title.lower().split())
-        role_tokens = set(needle.split())
-        overlap = len(title_tokens & role_tokens)
+        overlap = max(
+            len(set(candidate.lower().split()) & role_tokens)
+            for candidate in (profile.title, *profile.related_titles)
+        )
         if overlap > best_score:
             best = profile
             best_score = overlap

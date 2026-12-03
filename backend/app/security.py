@@ -1,6 +1,7 @@
 """Password hashing and JWT creation/validation."""
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -24,6 +25,18 @@ class TokenError(Exception):
 
 
 _hasher = PasswordHasher()
+# Precomputed once at module load so unknown-email logins burn one Argon2id
+# verification pass instead of hashing and verifying per request.
+_DUMMY_HASH: str = _hasher.hash("dummy-password-for-timing-equalization")
+
+
+@dataclass(frozen=True)
+class DecodedToken:
+    """Validated claims extracted from a JWT."""
+
+    subject: str
+    jti: str
+    expires_at: datetime
 
 
 def hash_password(plain: str) -> str:
@@ -39,6 +52,28 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
+def _create_token_with_meta(
+    subject: str,
+    token_type: _token_types,
+    expires_delta: timedelta,
+    secret: SecretStr,
+    algorithm: str,
+) -> tuple[str, str, datetime]:
+    now = datetime.now(UTC)
+    expires_at = now + expires_delta
+    jti = uuid.uuid4().hex
+    payload: dict[str, Any] = {
+        "sub": subject,
+        "type": token_type,
+        "iss": _JWT_ISSUER,
+        "aud": _JWT_AUDIENCE,
+        "iat": now,
+        "exp": expires_at,
+        "jti": jti,
+    }
+    return jwt.encode(payload, secret.get_secret_value(), algorithm=algorithm), jti, expires_at
+
+
 def _create_token(
     subject: str,
     token_type: _token_types,
@@ -46,17 +81,10 @@ def _create_token(
     secret: SecretStr,
     algorithm: str,
 ) -> str:
-    now = datetime.now(UTC)
-    payload: dict[str, Any] = {
-        "sub": subject,
-        "type": token_type,
-        "iss": _JWT_ISSUER,
-        "aud": _JWT_AUDIENCE,
-        "iat": now,
-        "exp": now + expires_delta,
-        "jti": uuid.uuid4().hex,
-    }
-    return jwt.encode(payload, secret.get_secret_value(), algorithm=algorithm)
+    token, _jti, _expires_at = _create_token_with_meta(
+        subject, token_type, expires_delta, secret, algorithm
+    )
+    return token
 
 
 def create_access_token(subject: str) -> str:
@@ -71,10 +99,10 @@ def create_access_token(subject: str) -> str:
     )
 
 
-def create_refresh_token(subject: str) -> str:
-    """Create a long-lived refresh token for *subject*."""
+def create_refresh_token_with_meta(subject: str) -> tuple[str, str, datetime]:
+    """Create a long-lived refresh token and return ``(token, jti, expires_at)``."""
     settings = get_settings()
-    return _create_token(
+    return _create_token_with_meta(
         subject,
         "refresh",
         timedelta(minutes=settings.refresh_token_expire_minutes),
@@ -83,8 +111,14 @@ def create_refresh_token(subject: str) -> str:
     )
 
 
-def decode_token(token: str, expected_type: _token_types) -> str:
-    """Validate *token* and return its subject.
+def create_refresh_token(subject: str) -> str:
+    """Create a long-lived refresh token for *subject*."""
+    token, _jti, _expires_at = create_refresh_token_with_meta(subject)
+    return token
+
+
+def decode_token_claims(token: str, expected_type: _token_types) -> DecodedToken:
+    """Validate *token* and return its subject, jti, and expiry.
 
     Raises:
         TokenError: when the token is malformed, expired, signed with another
@@ -116,4 +150,20 @@ def decode_token(token: str, expected_type: _token_types) -> str:
     if not isinstance(subject, str) or not subject:
         msg = "token subject is missing"
         raise TokenError(msg)
-    return subject
+
+    jti = payload.get("jti")
+    exp = payload.get("exp")
+    if not isinstance(jti, str) or not jti or not isinstance(exp, (int, float)):
+        msg = "token is invalid"
+        raise TokenError(msg)
+
+    return DecodedToken(
+        subject=subject,
+        jti=jti,
+        expires_at=datetime.fromtimestamp(exp, tz=UTC),
+    )
+
+
+def decode_token(token: str, expected_type: _token_types) -> str:
+    """Validate *token* and return its subject."""
+    return decode_token_claims(token, expected_type).subject
