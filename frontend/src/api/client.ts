@@ -1,16 +1,27 @@
 /**
- * Minimal typed HTTP client for the PragatiShala API.
+ * Minimal typed HTTP and SSE client for the PragatiShala API.
  *
  * - Base URL defaults to a relative `/api/v1` (the Vite dev server proxies it
  *   to FastAPI — see `vite.config.ts`); override with `VITE_API_BASE_URL`.
- * - Access tokens are attached automatically; on a 401 the client tries one
- *   refresh round-trip before giving up so short access tokens stay invisible
- *   to users.
+ * - Access tokens are attached automatically; on a 401 the client shares a
+ *   single in-flight refresh promise before retrying so parallel 401s do not
+ *   race rotated refresh tokens.
  */
 
-import type { Assessment, LearningPath, TokenPair, User } from "./types";
+import type {
+  Assessment,
+  LearningPath,
+  MarketInsightsRead,
+  PlatformEvent,
+  Resume,
+  ResumeGeneratePayload,
+  ResumeUpdatePayload,
+  TokenPair,
+  User,
+} from "./types";
 
-export const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
+const rawBaseUrl: string = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
+export const API_BASE_URL: string = rawBaseUrl.replace(/\/+$/, "");
 
 const ACCESS_KEY = "pragatishala.access_token";
 const REFRESH_KEY = "pragatishala.refresh_token";
@@ -43,13 +54,22 @@ export function clearTokens(): void {
   localStorage.removeItem(REFRESH_KEY);
 }
 
-function headersWithAuth(extra?: HeadersInit): HeadersInit {
-  const token = getAccessToken();
-  return {
-    "Content-Type": "application/json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...extra,
-  };
+function buildHeaders(
+  extra: HeadersInit | undefined,
+  auth: boolean,
+  defaultContentType: string | null = "application/json",
+): Headers {
+  const headers = new Headers(extra);
+  if (defaultContentType && !headers.has("Content-Type")) {
+    headers.set("Content-Type", defaultContentType);
+  }
+  if (auth) {
+    const token = getAccessToken();
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+  }
+  return headers;
 }
 
 async function readError(response: Response): Promise<string> {
@@ -58,7 +78,6 @@ async function readError(response: Response): Promise<string> {
     const detail = body.detail;
     if (typeof detail === "string") return detail;
     if (Array.isArray(detail)) {
-      // FastAPI validation errors: prefer the first human-readable message.
       const first = detail[0] as { msg?: string } | undefined;
       if (first?.msg) return first.msg;
     }
@@ -68,38 +87,21 @@ async function readError(response: Response): Promise<string> {
   return `Request failed with status ${response.status}`;
 }
 
-async function request<T>(
-  path: string,
-  init: RequestInit & { auth?: boolean },
-  allowRefresh: boolean,
-): Promise<T> {
-  const headers =
-    init.auth === false
-      ? { "Content-Type": "application/json", ...init.headers }
-      : headersWithAuth(init.headers);
-  const response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+let refreshInFlight: Promise<boolean> | null = null;
 
-  if (response.status === 401 && allowRefresh && getRefreshToken()) {
-    const refreshed = await tryRefresh();
-    if (refreshed) return request<T>(path, init, false);
-  }
-  if (!response.ok) {
-    throw new ApiError(response.status, await readError(response));
-  }
-  return (await response.json()) as T;
-}
-
-async function tryRefresh(): Promise<boolean> {
+async function performRefresh(): Promise<boolean> {
   const refreshToken = getRefreshToken();
   if (!refreshToken) return false;
   try {
     const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: new Headers({ "Content-Type": "application/json" }),
       body: JSON.stringify({ refresh_token: refreshToken }),
     });
     if (!response.ok) {
-      clearTokens();
+      if (response.status < 500 && response.status !== 429) {
+        clearTokens();
+      }
       return false;
     }
     setTokens((await response.json()) as TokenPair);
@@ -109,12 +111,70 @@ async function tryRefresh(): Promise<boolean> {
   }
 }
 
+function tryRefresh(): Promise<boolean> {
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
+  refreshInFlight = performRefresh().finally(() => {
+    refreshInFlight = null;
+  });
+  return refreshInFlight;
+}
+
+async function request<T>(
+  path: string,
+  init: RequestInit & { auth?: boolean },
+  allowRefresh: boolean,
+): Promise<T> {
+  const headers = buildHeaders(init.headers, init.auth !== false);
+  const response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+
+  if (response.status === 401 && allowRefresh && getRefreshToken()) {
+    const refreshed = await tryRefresh();
+    if (refreshed) return request<T>(path, init, false);
+  }
+  if (!response.ok) {
+    throw new ApiError(response.status, await readError(response));
+  }
+  if (response.status === 204 || response.status === 205) {
+    return undefined as T;
+  }
+  const raw = await response.text();
+  if (!raw) {
+    return undefined as T;
+  }
+  return JSON.parse(raw) as T;
+}
+
 export interface RegisterPayload {
   email: string;
   password: string;
   full_name?: string;
   target_role?: string | null;
   experience_level?: string | null;
+}
+
+export interface SubscribeEventsOptions {
+  onEvent: (event: PlatformEvent) => void;
+  onError?: (error: unknown) => void;
+  signal?: AbortSignal;
+}
+
+function parseSseFrame(frame: string): PlatformEvent | null {
+  const lines = frame.split(/\r?\n/);
+  const dataLines: string[] = [];
+  for (const line of lines) {
+    if (!line || line.startsWith(":")) continue;
+    if (line.startsWith("data:")) {
+      dataLines.push(line.slice(5).trimStart());
+    }
+  }
+  if (dataLines.length === 0) return null;
+  try {
+    return JSON.parse(dataLines.join("\n")) as PlatformEvent;
+  } catch {
+    return null;
+  }
 }
 
 export const api = {
@@ -141,6 +201,17 @@ export const api = {
     );
   },
 
+  logout(refreshToken?: string | null): Promise<void> {
+    return request<void>(
+      "/auth/logout",
+      {
+        method: "POST",
+        body: JSON.stringify(refreshToken ? { refresh_token: refreshToken } : {}),
+      },
+      false,
+    );
+  },
+
   me(): Promise<User> {
     return request<User>("/auth/me", { method: "GET" }, true);
   },
@@ -159,14 +230,132 @@ export const api = {
     );
   },
 
-  generateLearningPath(assessmentId: number | null): Promise<LearningPath> {
+  listAssessments(): Promise<Assessment[]> {
+    return request<Assessment[]>("/assessments", { method: "GET" }, true);
+  },
+
+  getAssessment(id: number): Promise<Assessment> {
+    return request<Assessment>(`/assessments/${id}`, { method: "GET" }, true);
+  },
+
+  generateLearningPath(
+    assessmentId: number | null,
+    targetRole?: string | null,
+  ): Promise<LearningPath> {
+    const payload: { assessment_id?: number; target_role?: string } = {};
+    if (assessmentId !== null) {
+      payload.assessment_id = assessmentId;
+    }
+    if (targetRole?.trim()) {
+      payload.target_role = targetRole.trim();
+    }
     return request<LearningPath>(
       "/learning-paths/generate",
       {
         method: "POST",
-        body: JSON.stringify(assessmentId ? { assessment_id: assessmentId } : {}),
+        body: JSON.stringify(payload),
       },
       true,
     );
+  },
+
+  listLearningPaths(): Promise<LearningPath[]> {
+    return request<LearningPath[]>("/learning-paths", { method: "GET" }, true);
+  },
+
+  getLearningPath(id: number): Promise<LearningPath> {
+    return request<LearningPath>(`/learning-paths/${id}`, { method: "GET" }, true);
+  },
+
+  generateResume(payload: ResumeGeneratePayload): Promise<Resume> {
+    return request<Resume>(
+      "/resumes/generate",
+      { method: "POST", body: JSON.stringify(payload) },
+      true,
+    );
+  },
+
+  listResumes(): Promise<Resume[]> {
+    return request<Resume[]>("/resumes", { method: "GET" }, true);
+  },
+
+  getResume(id: number): Promise<Resume> {
+    return request<Resume>(`/resumes/${id}`, { method: "GET" }, true);
+  },
+
+  updateResume(id: number, payload: ResumeUpdatePayload): Promise<Resume> {
+    return request<Resume>(
+      `/resumes/${id}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+      true,
+    );
+  },
+
+  getMarketInsights(role: string, refresh = false): Promise<MarketInsightsRead> {
+    const params = new URLSearchParams({ role: role.trim() });
+    if (refresh) {
+      params.set("refresh", "true");
+    }
+    return request<MarketInsightsRead>(
+      `/market/insights?${params.toString()}`,
+      { method: "GET" },
+      true,
+    );
+  },
+
+  async subscribeEvents({ onEvent, onError, signal }: SubscribeEventsOptions): Promise<void> {
+    const connect = async (allowRefresh: boolean): Promise<Response> => {
+      const headers = buildHeaders({ Accept: "text/event-stream" }, true, null);
+      const response = await fetch(`${API_BASE_URL}/events`, { method: "GET", headers, signal });
+      if (response.status === 401 && allowRefresh && getRefreshToken()) {
+        await response.body?.cancel().catch(() => undefined);
+        const refreshed = await tryRefresh();
+        if (refreshed) return connect(false);
+      }
+      return response;
+    };
+
+    try {
+      const response = await connect(true);
+      if (!response.ok) {
+        throw new ApiError(response.status, await readError(response));
+      }
+      if (!response.body) {
+        return;
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      try {
+        while (!signal?.aborted) {
+          const { done, value } = await reader.read();
+          if (done) {
+            buffer += decoder.decode();
+            if (buffer.trim()) {
+              for (const frame of buffer.split(/\r?\n\r?\n/)) {
+                const parsed = parseSseFrame(frame);
+                if (parsed) onEvent(parsed);
+              }
+            }
+            break;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split(/\r?\n\r?\n/);
+          buffer = parts.pop() ?? "";
+          for (const frame of parts) {
+            const parsed = parseSseFrame(frame);
+            if (parsed) {
+              onEvent(parsed);
+            }
+          }
+        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
+      }
+    } catch (error) {
+      if (signal?.aborted) return;
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      onError?.(error);
+    }
   },
 };

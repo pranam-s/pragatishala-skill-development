@@ -16,9 +16,26 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined;
+          if (id.includes("@chakra-ui") || id.includes("@emotion") || id.includes("@zag-js")) {
+            return "chakra-vendor";
+          }
+          if (id.includes("react-router") || id.includes("react-dom") || id.includes("react")) {
+            return "react-vendor";
+          }
+          return "vendor";
+        },
+      },
+    },
+  },
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
+    include: ["src/**/*.{test,spec}.{ts,tsx}"],
     globals: true,
     css: false,
     coverage: {

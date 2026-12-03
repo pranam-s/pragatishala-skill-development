@@ -1,0 +1,104 @@
+import { Box, Button, Container, Flex, Text } from "@chakra-ui/react";
+import { useEffect, useState } from "react";
+import { ApiError, api } from "../api/client";
+import type { PlatformEvent } from "../api/types";
+import { useAuth } from "../auth/AuthContext";
+
+/**
+ * Subscribes to the user's SSE stream while signed in and announces background
+ * completion events (`assessment.completed`, `learning_path.completed`,
+ * `resume.completed`) in a polite live region without stealing focus.
+ */
+export default function ActivityStatus() {
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
+  const [latestEvent, setLatestEvent] = useState<PlatformEvent | null>(null);
+
+  useEffect(() => {
+    if (userId === null) {
+      setLatestEvent(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let attempts = 0;
+
+    async function connect() {
+      if (controller.signal.aborted) return;
+      await api.subscribeEvents({
+        signal: controller.signal,
+        onEvent(event) {
+          attempts = 0;
+          if (
+            event.type === "assessment.completed" ||
+            event.type === "learning_path.completed" ||
+            event.type === "resume.completed"
+          ) {
+            setLatestEvent(event);
+          }
+        },
+        onError(error) {
+          if (controller.signal.aborted) return;
+          if (
+            error instanceof ApiError &&
+            (error.status === 401 || error.status === 403 || error.status === 429)
+          ) {
+            return;
+          }
+          if (attempts >= 3) return;
+          const delayMs = 2000 * 2 ** attempts;
+          attempts += 1;
+          retryTimer = setTimeout(() => {
+            void connect();
+          }, delayMs);
+        },
+      });
+    }
+
+    void connect();
+
+    return () => {
+      controller.abort();
+      if (retryTimer !== undefined) {
+        clearTimeout(retryTimer);
+      }
+    };
+  }, [userId]);
+
+  if (!user) {
+    return null;
+  }
+
+  return (
+    <Box aria-live="polite" aria-atomic="true">
+      {latestEvent ? (
+        <Box
+          bg="#ECF7F5"
+          borderBottomWidth="1px"
+          borderColor="#A5D8D0"
+          py={2}
+          px={{ base: 4, md: 6 }}
+        >
+          <Container maxW="6xl" px={0}>
+            <Flex align="center" justify="space-between" gap={3} wrap="wrap">
+              <Text fontSize="sm" color="#0F5E59" fontWeight="medium">
+                Live activity: {latestEvent.message}
+              </Text>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                borderColor="#0F5E59"
+                color="#0F5E59"
+                onClick={() => setLatestEvent(null)}
+              >
+                Dismiss
+              </Button>
+            </Flex>
+          </Container>
+        </Box>
+      ) : null}
+    </Box>
+  );
+}
