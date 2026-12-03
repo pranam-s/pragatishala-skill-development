@@ -14,8 +14,7 @@ from app.services import get_market_insights
 router = APIRouter(prefix="/market", tags=["market"])
 
 # A refresh purge triggers a billable LLM call, so it draws from a per-user
-# hourly budget instead of being bounded only by the per-IP generation limit
-# (AR3-006).
+# hourly budget instead of being bounded only by the per-IP generation limit.
 _REFRESH_WINDOW_SECONDS = 3600.0
 
 

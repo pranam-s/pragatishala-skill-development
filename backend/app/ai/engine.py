@@ -29,8 +29,8 @@ RULE_BASED = "rule_based"
 
 # A years figure may carry a decimal fraction ("3.5 years"); without the
 # fraction group the regex grabbed only the digit(s) after the dot, scoring
-# "0.5 years" as 5 (AR3-002). The lookbehind keeps "3.55" or "105" from
-# matching as a bare "5"/"05".
+# "0.5 years" as 5. The lookbehind keeps "3.55" or "105" from matching as a
+# bare "5"/"05".
 _EXPERIENCE_PATTERN = re.compile(
     r"(?<![\d.])(?P<years>\d{1,2}(?:\.\d)?)\s*\+?\s*(?P<unit>years?|yrs?)(?:\s+of)?(?:\s+(?:with|using|in))?"
 )
@@ -57,13 +57,13 @@ _LEVEL_FOR_WORD: dict[str, str] = dict(_LEVEL_WORDS)
 # A level word stated before a comma list ("Expert in Python, SQL, and Java")
 # belongs to every sibling that carries no level evidence of its own; a
 # discourse marker between the word and a mention ("Advanced in SQL but Python
-# just starting") starts a new attribution and stops the sharing (AR3-003).
+# just starting") starts a new attribution and stops the sharing.
 _CLAUSE_BOUNDARY = re.compile(r"\b(?:but|however|then|though|although|yet)\b")
 _SENTENCE_BREAK = re.compile(r"[.!?;\n]")
 # Dots that are not sentence ends are blanked (in a same-length mask) before
 # sentence bounds are computed: abbreviation dots ("Expert in web
 # technologies, e.g. Python and SQL.") and decimal points in year figures
-# ("0.5 years with Python") both live inside sentences (AR2-004, AR3-002).
+# ("0.5 years with Python") both live inside sentences.
 _ABBREVIATION_PATTERN = re.compile(
     r"(?i)(?<![a-z0-9])(?:e\.g|i\.e|etc|vs|dr|mr|mrs|ms|prof|jr|sr|st)\.(?=\s|$)"
 )
@@ -75,7 +75,7 @@ _DECIMAL_POINT_PATTERN = re.compile(r"(?<=\d)\.(?=\d)")
 # matters - a context word elsewhere in the sentence ("coding bootcamp ... I
 # was ready to go") must not vouch for a distant homograph - and a usage verb
 # directly before the alias ("built a service using Go") is evidence itself.
-# Exception (AR3-001): lowercase "led" is a claim by default - it is the
+# Lowercase "led" is treated as a claim by default because it is the
 # dominant resume phrasing for Leadership and almost never anything else.
 # Only the all-caps acronym ("LED lights") needs the context gate; matching
 # on the lowercased text used to erase exactly that distinction.
@@ -85,10 +85,10 @@ _AMBIGUOUS_ALIASES: frozenset[str] = frozenset(
 # "led to a fix" / "led me to believe" is the causative verb, not leadership.
 _CAUSATIVE_LED = re.compile(r"\s*(?:to\b|(?:me|him|her|us|them|you)\s+to\b)")
 _CAUSATIVE_LED_LOOKAHEAD = 20
-# Sense checks for the homographs the context window still mis-vouches
-# (AR3-004). Veto patterns void a gated match: the infinitive ("ready to go
-# home"), the adjective construction ("the swift development of the feature"),
-# and article usage ("a node in the database cluster") are not skill talk.
+# Sense checks for homographs that the context window can still mis-vouch.
+# Veto patterns void a gated match: the infinitive ("ready to go home"), the
+# adjective construction ("the swift development of the feature"), and article
+# usage ("a node in the database cluster") are not skill talk.
 # Cue patterns demand domain words nearby for the pairs whose everyday sense
 # otherwise reads exactly like a claim ("Updated my CV with new skills",
 # "wrote a lambda expression").
@@ -121,7 +121,7 @@ _USAGE_PRECEDER_PATTERN = re.compile(
 _USAGE_PRECEDER_SPAN = 16
 # Bare prepositions read as usage evidence far too often ("I believe in Go",
 # "there's money in Go"); they only count when a neighbouring skill mention
-# corroborates them ("REST APIs with Node") (AR3-008).
+# corroborates them ("REST APIs with Node").
 _WEAK_PRECEDERS = frozenset({"in", "with"})
 
 _MENTION_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
@@ -187,7 +187,7 @@ def _mention_spans(text: str) -> list[tuple[int, int, str, str]]:
 
     Longer aliases win: "core java" scores Java once instead of also matching
     the bare "java" alias inside it. A trailing hyphen vetoes the match:
-    "go-to person" is a compound word, not the Go language (AR3-004).
+    "go-to person" is a compound word, not the Go language.
     """
     candidates: list[tuple[int, int, str, str]] = []
     for canonical, alias, pattern in _MENTION_PATTERNS:
@@ -922,7 +922,7 @@ def _sentence_count(text: str) -> int:
     return max(1, len(_split_paragraphs(text)))
 
 
-# Prompt-injection mitigation (AR-026): user-controlled text is fenced in
+# Prompt-injection mitigation: user-controlled text is fenced in
 # <user_data> tags and every system prompt says to treat that content as
 # data only. Residual risk stays documented in docs/limitations.md; the
 # schema-validated output keeps blast radius bounded regardless.
