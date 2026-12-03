@@ -1,115 +1,31 @@
-# PragatiShala - Project Tracker
+# PragatiShala project tracker
 
-This document tracks the progress of the PragatiShala project: standing
-instructions, research notes, plans, and implementation status. It is updated
-throughout development. Current-state detail lives in [README.md](README.md),
-[docs/architecture.md](docs/architecture.md), and [BUILD_LOG.md](BUILD_LOG.md).
+This file summarizes the standing engineering rules, design choices, and current implementation status of PragatiShala. Architecture detail lives in [README.md](README.md), [docs/architecture.md](docs/architecture.md), and [docs/design.md](docs/design.md).
 
 ## Standing requirements
 
-*   Accessibility requirement (added 2026-09): every UI must be
-    keyboard-navigable, labelled, and screen-reader friendly; a11y
-    regressions are release blockers.
-*   Quality bar (added 2026-09): latest stable toolchains; ≥90% line AND
-    branch coverage on core packages; lint/format/typecheck with zero
-    warnings; conventional commits; docs kept synced (README, PRD, ADRs,
-    build log, changelog, style guide, CI).
+Accessibility is a release blocker across the application. Every UI flow must stay keyboard-navigable, programmatically labelled, and screen-reader friendly, with zero axe-core WCAG 2.1 AA violations in automated E2E checks.
 
-## Research & Information
+Code and toolchain changes must pass all quality gates with zero warnings: Python 3.13 with Ruff, strict mypy, deptry, vulture, and pytest enforcing at least 90% line and branch coverage on the backend `app` package; Node 26 LTS with Biome, strict TypeScript 7.0.2, knip, Vitest, production build, and Playwright E2E on the frontend. Commits follow conventional commit prefixes, and documentation stays synchronized with the codebase.
 
-*   **Initial Research:**
-    *   "AI-powered skill development platforms": identified Skillsoft Percipio
-        (AI-native skills intelligence, dynamic skills, talent-opportunity matching).
-    *   **Comparable platforms:** personalized "Skill DNA" assessments, activity-based
-        evaluations, hybrid AI-human mentorship, career mapping with earning opportunities.
-*   **AI Models:** GPT-4 (accuracy/customizability), Gemini (context window),
-    Claude (coding/writing). Rather than committing to one vendor, the
-    implementation uses a provider-agnostic JSON contract with an
-    OpenAI-compatible client and an Anthropic client (ADR 0005), so the model
-    is configuration, not code.
-*   **Agentic frameworks:** LangChain et al. were evaluated and deliberately
-    not used: the product needs one structured JSON call per feature with
-    strict validation and a deterministic fallback; a framework would add
-    abstraction without value at this scale (see ADR 0005).
-*   **FastAPI best practices:** applied: async throughout, dependency
-    injection via `Annotated` aliases, router/service separation,
-    pydantic-settings with env prefix, Ruff + strict mypy.
+## Design choices and research notes
 
-## Plan
+Early product research looked at skill-intelligence platforms that combine skill diagnostics, activity-based evaluation, and role-mapped career roadmaps. Rather than coupling the platform to one LLM vendor, PragatiShala uses a provider-agnostic JSON contract implemented by an OpenAI-compatible client and an Anthropic client, paired with a deterministic offline rule-based engine ([ADR 0005](docs/adr/0005-ai-fallback.md)).
 
-1.  **Initial Research and Feature Ideation.** (Complete)
-2.  **Architecture and System Design.** (Complete: docs/architecture.md, ADRs)
-3.  **Phase 1: Core Platform Development.** (Complete)
-4.  **Phase 2: AI Integration.** (Complete: env-keyed providers + offline fallback)
-5.  **Phase 3: Platform Enhancement.** (Partially complete, see docs/roadmap.md)
+Agentic orchestration frameworks such as LangChain were evaluated and skipped because each feature needs a single schema-validated JSON call with a reliable deterministic fallback. The backend uses async FastAPI throughout, `Annotated` dependency aliases in `app/deps.py`, strict router/service separation, and centralized `PRAGATISHALA_`-prefixed `pydantic-settings` configuration.
 
-## Feature Implementation Status
+## Implemented features
 
-### Implemented (verified end-to-end, see limitations in docs/)
+Backend user and session management covers registration, OAuth2 password login, single-use refresh token rotation with reuse detection backed by the `refresh_tokens` table, `/auth/logout` revocation, `/auth/me`, and profile read/update. Passwords use Argon2id offloaded to a worker thread, and `SecurityHeadersMiddleware` adds `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Cache-Control: no-store` on `/api/v1/auth/*` routes.
 
-*   **Backend user management:** register / login (OAuth2 password flow) /
-    refresh / me; JWT access + refresh; Argon2id hashing; profile read/update.
-*   **Skill assessment API:** narrative → structured result (skills + levels,
-    strengths, gaps, recommended roles, readiness score).
-*   **Learning path API:** roadmap generation from latest/explicit assessment.
-*   **Resume API:** generate / list / get / partial update with ownership checks.
-*   **Market analysis API:** cached per-role insights.
-*   **SSE realtime events:** per-user stream with keep-alives.
-*   **AI integration:** OpenAI-compatible + Anthropic providers, strict JSON
-    schema validation, deterministic offline rule-based engine fallback;
-    `engine_used` records the origin.
-*   **Frontend user management (wired to backend):** login, registration,
-    protected routes, logout, session restore.
-*   **Frontend AI features (wired to backend):** skill assessment page and
-    learning path page rendering real API results.
-*   **Accessibility:** labelled forms, `role="alert"` errors, live regions,
-    `aria-current` navigation, real buttons, visible focus, keyboard-first.
+Core AI and domain endpoints cover free-form skill assessment (matching target roles via `role_profile` `related_titles` and scoring readiness 0 to 100), milestone-based learning paths derived from an assessment, resume drafting and partial updates with ownership enforcement, cached per-role market insights with an hourly per-user refresh budget, and a per-user SSE event stream (`GET /api/v1/events`) capped at 5 concurrent connections per user and using short-lived `CurrentUserStateless` DB sessions.
 
-### Not implemented (tracked in docs/roadmap.md)
+The frontend provides a React 19 single-page application styled with a warm editorial Chakra UI v3 theme (`Fraunces`, `Plus Jakarta Sans`, and `JetBrains Mono`), a typed API client with single-retry token refresh, and `AuthContext` session bootstrap. Implemented routes cover `/`, `/login`, `/register`, `/assessment` (with history), `/learning-path` (with saved paths), `/resumes`, `/market`, and `/profile`, alongside the `ActivityStatus` live SSE banner.
 
-*   OAuth social login, email verification, password reset, refresh-token
-    revocation.
-*   Full Alembic migrations (additive column changes are covered by versioned
-    startup upgrades, ADR 0008), Redis-backed event bus, Docker/packaging,
-    CI deployment.
-*   Progress analytics, interview prep, job-board integrations, multi-language
-    UI, resume PDF export.
+## Current status
 
-## Current Status (updated 2026-09-13)
+All backend and frontend quality gates pass, and GitHub Actions CI (`.github/workflows/ci.yml`) runs backend, frontend, and Playwright + `@axe-core/playwright` E2E jobs on `main` pushes and pull requests. Dependabot checks `github-actions`, `uv`, and `npm` weekly.
 
-*   **Overall:** Phase 1 + Phase 2 functional end-to-end. Full user journey
-    (register → login → assessment → learning path → resume → market →
-    refresh → SSE) verified over live HTTP and through the Vite dev proxy.
-*   **Backend:** FastAPI app factory (`app/main.py`), async SQLAlchemy
-    (SQLite dev / MySQL-ready), strict mypy, Ruff, 291 pytest tests with
-    99.33% line+branch coverage (≥90% enforced, measured 2026-09-18). See ADR 0001–0008.
-*   **AR-027 fix (2026-09-14):** `/healthz` returns only `{"status":"ok"}`
-    by default (provider/version/debug diagnostics behind
-    `PRAGATISHALA_DEBUG`), and `/api/docs` + `/api/openapi.json` are served
-    only in debug mode.
-*   **Publication re-check (2026-09-13):** hostile re-review at
-    final HEAD with executed probes; findings and explicitly empty review
-    categories recorded in `docs/PUBLICATION-PASS.md`. Fixes: JWT subject
-    parsing hardened (non-ASCII digits crashed instead of returning None),
-    engine level-word sharing stopped at another skill's years figure; the
-    FastAPI HEAD-on-GET 405 shape is pinned so the rate-limit audit stays
-    honest. All dependencies re-verified against live PyPI/npm; the e2e
-    smoke and the README quickstart were re-executed against this HEAD.
-*   **Third adversarial review (2026-09-12):** all 11 findings from
-    `docs/ADVERSARIAL-REVIEW-3.md` fixed with per-finding regression tests;
-    resolution table appended to that review (led/LED case disambiguation,
-    decimal years, list-level sharing, homograph sense checks, years-gap
-    boundaries, per-user market-refresh budget, startup schema upgrades,
-    bare-preceder corroboration, redirect refund, smoke refresh probe,
-    asp.net alias).
-*   **Frontend:** React 19 + Chakra UI v3 + React Router; typed API client with
-    token refresh; AuthContext session bootstrap; 37 Vitest tests; ESLint and
-    `tsc` strict clean. Note: the earlier tracker claim that the frontend "was
-    running successfully" was inaccurate; the v2-era code never compiled
-    against the installed v3 library, and it was rebuilt on 2026-09-11.
-*   **Quality gates:** all enforced locally and in CI
-    (`.github/workflows/ci.yml`). Known subtlety: backend coverage requires
-    `concurrency = ["greenlet"]` (see docs/limitations.md #1).
-*   **Known gaps:** listed honestly in docs/limitations.md (token revocation,
-    no Playwright e2e yet, MySQL untested in CI, rule-based engine
-    heuristics).
+The backend runs 343 pytest tests (including Hypothesis property tests) with 98.84% line and branch coverage on `app`, and clean passes from Ruff, strict mypy, deptry, and vulture. Additive schema updates run through the versioned startup upgrade runner in `app/database.py` ([ADR 0008](docs/adr/0008-startup-schema-upgrades.md)), and SQLite connections configure `busy_timeout=5000`, `foreign_keys=ON`, and WAL mode.
+
+The frontend passes Biome checks (`--error-on-warnings`), `tsc -b --noEmit`, knip, 66 Vitest tests, Vite production build, and Playwright WCAG 2.1 AA E2E verification. Remaining unimplemented work (OAuth social login, email verification, password reset, HttpOnly cookie migration, Alembic migrations, Redis pub/sub, Docker packaging, progress analytics, interview prep, job-board integrations, multi-language UI, and resume PDF export) is tracked in [docs/roadmap.md](docs/roadmap.md) and [docs/limitations.md](docs/limitations.md).

@@ -1,9 +1,9 @@
 """Property-based tests (hypothesis) for core backend invariants.
 
-Covers the invariants named in the adversarial review (AR-031): JWT round-
-trips, readiness-score bounds, rule-engine determinism, role normalisation,
-fenced-JSON tolerance, and the AR-029 scope-isolation property that level and
-years evidence attach only to skills mentioned in the same sentence.
+Covers JWT round-trips, readiness-score bounds, rule-engine determinism,
+role normalisation, fenced-JSON tolerance, and the scope-isolation property
+that level and years evidence attach only to skills mentioned in the same
+sentence.
 """
 
 import json
@@ -71,7 +71,7 @@ def test_assessment_is_deterministic(text: str, role: str | None) -> None:
     assert first.model_dump() == second.model_dump()
 
 
-# --- AR-029 scope isolation: evidence never crosses sentences ------------------
+# --- Scope isolation: evidence never crosses sentences -------------------------
 
 _SKILL_POOL = ["Python", "SQL", "Docker", "React", "Rust", "Django"]
 _LEVEL_WORD_POOL = sorted({word for word, _level in _LEVEL_WORDS})

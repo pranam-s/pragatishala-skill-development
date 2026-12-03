@@ -1,49 +1,21 @@
-# ADR 0006: JWT signing secret policy: placeholders and entropy rejected
+# ADR 0006: JWT signing secret policy (placeholders and entropy checks)
 
 Status: accepted
 
 ## Context
 
-ADR 0002 enforced a single property on `PRAGATISHALA_JWT_SECRET_KEY`: at
-least 32 bytes (RFC 7518 section 3.2 for HS256). Length alone does not make a
-key strong. The committed `backend/.env.example` shipped the placeholder
-`change-me-at-least-32-bytes-long`, 33 bytes, so it **passed** the validator.
-The documented onboarding flow (`cp .env.example .env`, then run) therefore
-produced a bootable app signed with a publicly-known key: anyone who read the
-repository could mint valid access/refresh JWTs for any user id, with no
-warning at startup (adversarial review finding AR-021, verified by direct
-construction of `Settings`).
+[ADR 0002](0002-authentication.md) originally checked only one constraint on `PRAGATISHALA_JWT_SECRET_KEY`: a 32-byte minimum length (RFC 7518 section 3.2 for HS256). Length alone is insufficient because `backend/.env.example` shipped a 33+ byte placeholder string. Copying `.env.example` to `.env` booted a server whose signing key was publicly readable in git, letting anyone forge valid JWTs for any user ID.
 
 ## Decision
 
-The `Settings` JWT-secret validator now enforces three checks, in order:
+At settings construction time, `Settings` validates `jwt_secret_key` through three checks in order:
 
-1. **Placeholder denylist**: an exact (whitespace-trimmed, case-insensitive)
-   match against a frozen set of publicly-known placeholder literals is
-   rejected, including the current and historical `.env.example` values and
-   common framework defaults. `.env.example` itself ships a value from that
-   denylist, so the copy-paste workflow fails loudly at startup with a message
-   that tells the developer how to generate a real secret
-   (`python -c "import secrets; print(secrets.token_urlsafe(48))"`) instead of
-   silently deploying a known key.
-2. **Minimum length**: unchanged, 32 bytes.
-3. **Basic entropy floor**: at least 12 distinct characters and at least
-   3.0 bits of Shannon entropy per character. This rejects degenerate keys
-   (`xxxx…`, `abab…`) of any length while accepting random hex/base64 output
-   of the `secrets` module and long varied passphrases.
-
-Rejection is at settings-construction time: the app cannot boot with a weak
-key, which is strictly stronger than a runtime warning.
+1. Placeholder denylist: checks whether any known placeholder string appears as a casefolded substring of the trimmed secret (`any(placeholder in stripped for placeholder in _KNOWN_PLACEHOLDER_SECRETS)`). `backend/.env.example` deliberately uses a denylisted placeholder so an unedited copy fails startup with the exact `secrets.token_urlsafe(48)` generation command.
+2. Minimum length: rejects secrets shorter than 32 UTF-8 bytes.
+3. Entropy floor: requires at least 12 distinct characters and at least 3.0 bits of Shannon entropy per character, blocking degenerate keys like repeated character runs while accepting random base64 or hex output.
 
 ## Consequences
 
-- Copying `.env.example` verbatim no longer yields a running app, by design.
-  The README quickstart says to set the secret after copying; the failure
-  message now repeats the generation command.
-- The entropy floor is a sanity check, not a password-strength meter: a
-  low-entropy-looking string built from many distinct characters (e.g. a
-  dictionary phrase with rich character use) can still pass. The denylist
-  handles the publicly-known cases; generation via the `secrets` module
-  remains the documented path.
-- Tests use realistic high-entropy secrets; single-repeated-character test
-  constants are themselves rejected now.
+Booting directly from an unedited `.env.example` fails immediately at startup rather than silently signing tokens with a public placeholder. Substring matching also rejects decorated variants of known defaults.
+
+Because Shannon entropy checks character histogram flatness rather than cryptographic randomness, long dictionary phrases or keyboard walks can still pass validation. Always generate production and development secrets with `secrets.token_urlsafe(48)`.

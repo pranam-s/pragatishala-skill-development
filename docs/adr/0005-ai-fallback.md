@@ -1,34 +1,17 @@
-# ADR 0005: AI: provider-agnostic clients with deterministic offline fallback
+# ADR 0005: AI integration (provider-agnostic clients with offline fallback)
 
 Status: accepted
 
 ## Context
 
-The product's core loop (assess → gap → roadmap) must work offline, on a
-machine with no guaranteed network, and with no API keys configured during
-development. It must also improve automatically when a key exists. The
-LLM vendor landscape changes monthly.
+PragatiShala's core loop (skill assessment, gap analysis, and learning path generation) must run reliably on machines without internet access or paid API keys, while producing richer output when an LLM provider is configured. Model APIs and pricing also shift frequently.
 
 ## Decision
 
-- One internal contract, `LLMProvider.complete_json(system, user, schema)`.
-- Two client implementations: `OpenAICompatibleProvider` (covers OpenAI, Azure
-  gateways, Gemini's OpenAI-compat endpoint, Groq, OpenRouter, Ollama, vLLM
-  through `base_url`) and `AnthropicProvider` (Messages API). Response JSON is
-  fenced-code tolerant and strictly schema-validated with Pydantic; anything
-  unusable raises `AIError`.
-- `SkillEngine` always computes the deterministic fallback first, then tries
-  the provider; any `AIError` logs a warning and returns the fallback. The
-  chosen path is persisted as `engine_used`.
-- Provider selection (`PRAGATISHALA_AI_PROVIDER`): `auto` (default) picks the
-  first configured provider; explicit selections require their key; keys come
-  from the environment only.
+All AI features call a single internal interface, `LLMProvider.complete_json(system, user, schema)`. Two HTTP clients implement it: `OpenAICompatibleProvider` (supporting OpenAI, Azure gateways, Gemini OpenAI-compatible endpoints, Groq, OpenRouter, Ollama, and vLLM via `base_url`) and `AnthropicProvider` (Messages API). Responses tolerate markdown code fences and are strictly validated against Pydantic schemas, raising `AIError` on any invalid payload or transport failure.
+
+`SkillEngine` computes the deterministic rule-based result first using `app/ai/skills_data.py`. If a provider is configured (`PRAGATISHALA_AI_PROVIDER`), it requests LLM refinement and falls back to the deterministic result on any `AIError` with a logged warning. Every persisted item records `engine_used` (and `model_used` on market reports).
 
 ## Consequences
 
-- The platform never hard-fails on model outages, malformed output, or missing
-  keys; worst case is rule-based quality.
-- Tests exercise HTTP paths with mocked transports and the engine contract with
-  stub providers; no live API calls in CI.
-- Vendor lock-in is limited to the JSON prompt/response shape; swapping vendors
-  is a `base_url` + model name change, not a code change.
+Model outages, malformed responses, or missing API keys never break user flows. Tests verify both HTTP clients offline with mocked transports and exercise `SkillEngine` with stub providers, avoiding live API calls in CI. Swapping LLM vendors requires changing environment variables (`base_url` and model name) rather than application code.

@@ -120,7 +120,7 @@ def test_non_string_subject_rejected() -> None:
 
 
 def test_foreign_audience_rejected() -> None:
-    """A token minted for another audience must not validate (AR-025)."""
+    """A token minted for another audience must not validate."""
     settings = get_settings()
     token = jwt.encode(
         {
@@ -140,7 +140,7 @@ def test_foreign_audience_rejected() -> None:
 
 
 def test_foreign_issuer_rejected() -> None:
-    """A token minted by another issuer must not validate (AR-025)."""
+    """A token minted by another issuer must not validate."""
     settings = get_settings()
     token = jwt.encode(
         {
@@ -186,7 +186,7 @@ def test_refresh_token_meta_and_empty_jti_rejected() -> None:
 
 
 def test_token_without_claims_rejected() -> None:
-    """Required claims (iss/aud/iat/exp/jti) missing means invalid (AR-025)."""
+    """Required claims (iss/aud/iat/exp/jti) missing means invalid."""
     settings = get_settings()
     token = jwt.encode(
         {"sub": "42", "type": "access", "exp": 4102444800},

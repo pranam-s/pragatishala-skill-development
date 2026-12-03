@@ -1,31 +1,15 @@
-# ADR 0008: Startup schema upgrades (create_all + versioned ALTERs)
+# ADR 0008: startup schema upgrades (create_all plus versioned ALTERs)
 
 Status: accepted
 
 ## Context
 
-`model_used` was added to the existing `market_reports` table (AR2-014), but
-`Base.metadata.create_all` never alters existing tables: on any pre-upgrade
-database the ORM SELECT on `market_reports` fails and every
-`/market/insights` request 500s (AR3-007). ADR 0003 defers Alembic to the
-first destructive schema change or the first production deployment; that
-trigger has not fired yet (this change is additive), but "delete the dev
-database" is not an upgrade story for deployments that keep data.
+`Base.metadata.create_all` builds new tables like `refresh_tokens`, yet it never alters existing tables. When `model_used` was added to `market_reports`, pre-existing SQLite and MySQL databases failed every query against `market_reports` with HTTP 500 because the column was missing from disk. Since [ADR 0003](0003-database-migrations.md) defers Alembic until production rollout, additive columns need an automated bridge.
 
 ## Decision
 
-- `init_db` runs `create_all` and then applies a small, append-only list of
-  versioned column upgrades (`SCHEMA_UPGRADES` in `app/database.py`).
-- Each upgrade applies only when its column is missing, and is recorded in a
-  `schema_upgrades` table; databases that already conform are stamped so the
-  column check is paid once.
-- Upgrades run through the same async engine as the app, so they are valid
-  for SQLite (dev) and MySQL (production) alike.
+At startup, `init_db()` acquires a `BEGIN IMMEDIATE` write lock on SQLite, runs `create_all`, and then iterates through `SCHEMA_UPGRADES` (`backend/app/database.py`), which currently runs `0002-market-reports-model-used` (`ALTER TABLE market_reports ADD COLUMN model_used VARCHAR(120)`). Each step skips if already logged in `schema_upgrades`, inspects columns via SQLAlchemy, runs `ALTER` if needed, and stamps the version. Fresh databases are stamped immediately.
 
 ## Consequences
 
-- Pre-upgrade databases are upgraded automatically at startup; no manual
-  ALTER is required (deployment.md documents the equivalent SQL for
-  externally managed databases).
-- Alembic remains deferred per ADR 0003's trigger; adopting it then means
-  stamping the baseline and porting `SCHEMA_UPGRADES` into revisions.
+Existing dev databases upgrade cleanly with zero manual SQL. Externally managed databases can still apply the documented `ALTER` ahead of rollout ([deployment.md](../deployment.md)) until Alembic takes over.

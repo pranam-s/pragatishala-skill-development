@@ -1,27 +1,19 @@
-# ADR 0004: Realtime: in-process SSE bus, Redis pub/sub later
+# ADR 0004: realtime updates (in-process SSE bus, Redis pub/sub later)
 
 Status: accepted
 
 ## Context
 
-Users should learn when long-running AI work (assessment, path generation,
-resume drafting) finishes without polling. Deployment for the MVP is a single
-process; multi-instance deployment is not on the table yet.
+Users should see live notifications when assessments, learning paths, or resumes finish without polling REST endpoints. The MVP deploys as a single backend worker process.
 
 ## Decision
 
-- Server-Sent Events (one GET /api/v1/events stream per authenticated user).
-- `EventBus` keeps bounded per-user queues (`asyncio.Queue`, maxsize 100);
-  publishes never block and full queues drop events with a warning; REST
-  remains the source of truth, so drops are cosmetic, never corrupting.
-- Keep-alive comments flow on idle so proxies do not close the stream; the
-  generator unsubscribes in a `finally` block on disconnect.
+Realtime delivery uses Server-Sent Events at `GET /api/v1/events`, backed by an in-process `EventBus` managing per-user `asyncio.Queue` subscribers (`maxsize=100`). Concurrent streams are capped at `MAX_SUBSCRIBERS_PER_USER = 5` (excess connections receive HTTP 429), and sequence history tracks up to `MAX_TRACKED_USERS = 10_000` users.
+
+The endpoint authenticates with `CurrentUserStateless` so the database session closes before streaming begins, sanitizes CR/LF characters in event fields, sends periodic keep-alive comments, and guarantees unsubscribe cleanup via `weakref.finalize` and a `BackgroundTask` hook. Full subscriber queues drop events with a warning while stamping a monotonic per-user `seq` (and SSE `id`) so clients can detect gaps and re-sync via REST.
 
 ## Consequences
 
-- No external infrastructure (Redis) for the MVP.
-- Events are lost on process restart and not delivered across replicas; the
-  planned Phase 3 upgrade routes publishes through Redis pub/sub and keeps the
-  same SSE contract, so clients and routers do not change.
-- SSE (not WebSockets) chosen: unidirectional server→client is all we need,
-  and it survives plain-HTTP proxies better.
+No external message broker is needed for local development or single-worker deployments. Because SSE is unidirectional server-to-client, it passes cleanly through standard HTTP proxies when buffering is disabled.
+
+Events do not cross process boundaries and are lost on restart. Scaling beyond one worker requires routing `EventBus.publish` through Redis pub/sub while keeping the REST and SSE contract unchanged.

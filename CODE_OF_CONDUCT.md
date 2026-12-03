@@ -8,8 +8,7 @@ Keep discussions technical. Treat fellow contributors with basic respect.
 Critique code, designs, and documentation rather than the person who wrote them.
 Include reproduction steps when you file a bug, and give concrete context in
 pull request reviews instead of vague objections. Accessibility requirements
-are core engineering work across both the backend API and the React frontend,
-not an optional extra you bolt on later.
+are core engineering work across both the backend API and the React frontend.
 
 ## Unacceptable behavior
 

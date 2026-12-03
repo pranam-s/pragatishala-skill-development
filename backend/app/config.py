@@ -52,7 +52,7 @@ class Settings(BaseSettings):
 
     app_name: str = "PragatiShala API"
     # Debug posture (default off): enables the verbose /healthz diagnostics
-    # and the unauthenticated /api/docs + /api/openapi.json surfaces (AR-027).
+    # and the unauthenticated /api/docs + /api/openapi.json surfaces.
     debug: bool = False
 
     # --- Database ---
@@ -63,7 +63,7 @@ class Settings(BaseSettings):
     # --- Auth ---
     jwt_secret_key: SecretStr
     # HMAC-SHA-2 family only: a free-text algorithm name would let a stray
-    # "none" (or an RS/HS confusion pair) reach jwt.encode/decode (AR-025).
+    # "none" (or an RS/HS confusion pair) reach jwt.encode/decode.
     jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
     access_token_expire_minutes: int = 30
     refresh_token_expire_minutes: int = 7 * 24 * 60
@@ -86,7 +86,7 @@ class Settings(BaseSettings):
     # --- Market analysis cache ---
     market_cache_minutes: int = 24 * 60
     # Per-user hourly budget for refresh=true cache purges; without it the
-    # cache stops bounding LLM spend for any authenticated user (AR3-006).
+    # cache stops bounding LLM spend for any authenticated user.
     # 0 disables refresh entirely.
     market_refresh_per_hour: int = 6
 

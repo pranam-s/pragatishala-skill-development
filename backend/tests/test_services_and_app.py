@@ -107,7 +107,7 @@ def test_api_prefix() -> None:
 
 
 async def test_healthz_reports_minimal_status_by_default(client) -> None:
-    """The unauthenticated probe discloses nothing beyond liveness (AR-027)."""
+    """The unauthenticated probe discloses nothing beyond liveness."""
     response = await client.get("/healthz")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
@@ -116,7 +116,7 @@ async def test_healthz_reports_minimal_status_by_default(client) -> None:
 async def test_healthz_diagnostics_opt_in_via_debug(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Debug mode opts the probe back into provider/version diagnostics (AR-027)."""
+    """Debug mode opts the probe back into provider/version diagnostics."""
     fresh = _fresh_app(tmp_path, monkeypatch, debug=True)
     fresh.state.skill_engine = SkillEngine(None)
     transport = httpx.ASGITransport(app=fresh)
@@ -150,7 +150,7 @@ async def test_cors_blocks_unknown_origin(client) -> None:
 async def test_api_docs_and_schema_hidden_by_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Swagger UI and the OpenAPI schema are 404 unless debug mode is on (AR-027)."""
+    """Swagger UI and the OpenAPI schema are 404 unless debug mode is on."""
     fresh = _fresh_app(tmp_path, monkeypatch, debug=False)
     transport = httpx.ASGITransport(app=fresh)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
@@ -219,8 +219,7 @@ async def test_market_cold_start_race_serves_winner_row(
 ) -> None:
     """Two concurrent cold-cache requests must not 500 on the unique role.
 
-    The loser of the insert race re-reads the winner's row and serves it
-    (AR-028).
+    The loser of the insert race re-reads the winner's row and serves it.
     """
     from datetime import UTC, datetime
 
@@ -269,7 +268,7 @@ async def test_market_cold_start_race_serves_winner_row(
 
 
 async def test_market_refresh_bypasses_fresh_cache(client) -> None:
-    """refresh=true must regenerate even when the cached row is within TTL (AR2-014)."""
+    """refresh=true must regenerate even when the cached row is within TTL."""
     from app.services import get_market_insights
 
     factory = get_session_factory()

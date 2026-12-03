@@ -34,7 +34,7 @@ def _database_path() -> str:
 
 
 def _create_legacy_market_reports(path: str) -> None:
-    """Reproduce the pre-`model_used` schema (the AR3-007 probe)."""
+    """Reproduce the pre-`model_used` market_reports table schema."""
     conn = sqlite3.connect(path)
     conn.execute(
         "CREATE TABLE market_reports ("
@@ -125,7 +125,7 @@ async def test_user_defaults(client) -> None:
         assert user.updated_at is not None
 
 
-# --- AR3-007: create_all never alters existing tables; startup upgrades do ---
+# --- create_all never alters existing tables; startup upgrades do --------------
 
 
 async def test_init_db_upgrades_legacy_market_reports() -> None:
