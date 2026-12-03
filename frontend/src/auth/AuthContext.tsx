@@ -7,8 +7,6 @@
  * docs/adr/0002-authentication.md.
  */
 
-/* eslint-disable react-refresh/only-export-components -- provider and hook form one cohesive auth module */
-
 import type { ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { RegisterPayload } from "../api/client";

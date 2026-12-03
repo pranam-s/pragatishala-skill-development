@@ -24,10 +24,13 @@
       "preset": "recommended",
       "correctness": {
         "useExhaustiveDependencies": "error",
-        "useHookAtTopLevel": "error"
+        "useHookAtTopLevel": "error",
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error",
+        "noUnusedFunctionParameters": "error"
       },
       "a11y": {
-        "useButtonType": "error"
+        "preset": "all"
       }
     }
   },
