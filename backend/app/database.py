@@ -30,9 +30,9 @@ class SchemaUpgrade:
     """One idempotent, versioned step applied to older databases at startup.
 
     ``create_all`` never alters existing tables, so additive column changes
-    need an explicit upgrade step (AR3-007). Alembic stays deferred to the
-    first destructive schema change or the first production deployment
-    (ADR 0003); this is the bridge until then (ADR 0008).
+    need an explicit upgrade step. Alembic stays deferred to the first
+    destructive schema change or the first production deployment (ADR 0003);
+    this is the bridge until then (ADR 0008).
     """
 
     version: str

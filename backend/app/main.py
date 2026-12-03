@@ -94,8 +94,8 @@ def create_app() -> FastAPI:
         version=__version__,
         lifespan=lifespan,
         # Interactive docs and the OpenAPI schema are disabled unless debug
-        # mode is explicitly enabled (AR-027): they enumerate every endpoint
-        # and are served unauthenticated.
+        # mode is explicitly enabled: they enumerate every endpoint and are
+        # served unauthenticated.
         docs_url="/api/docs" if settings.debug else None,
         openapi_url="/api/openapi.json" if settings.debug else None,
     )

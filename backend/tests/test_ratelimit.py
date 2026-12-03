@@ -1,4 +1,4 @@
-"""Tests for the in-process rate limiting middleware (AR-023)."""
+"""Tests for the in-process rate limiting middleware."""
 
 import pytest
 from app.config import Settings, get_settings
@@ -133,7 +133,7 @@ def test_limiter_refund_removes_specific_hit_under_interleaving() -> None:
     assert list(limiter._hits["key"]) == [hit_b]
 
 
-# --- AR3-009: 3xx redirects must not consume the bucket ---
+# --- 3xx redirects must not consume the bucket -------------------------------
 
 
 async def test_trailing_slash_redirects_do_not_consume_the_bucket(client, monkeypatch) -> None:

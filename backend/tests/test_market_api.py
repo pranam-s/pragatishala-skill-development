@@ -50,7 +50,7 @@ async def test_market_refresh_flag_invalidates_cache(client) -> None:
     )
     assert refreshed.status_code == 200
     body = refreshed.json()
-    assert body["cached"] is False  # AR2-014: refresh bypasses the fresh cache
+    assert body["cached"] is False  # refresh bypasses the fresh cache
     assert body["model_used"] is None  # rule-based engine names no model
 
     after = await client.get(
@@ -123,7 +123,7 @@ async def test_market_refresh_budget_is_per_user(client, monkeypatch) -> None:
         headers=first_headers,
         params={"role": "Data Analyst", "refresh": "true"},
     )
-    assert exhausted.status_code == 429  # AR3-006: the cache must bound LLM spend
+    assert exhausted.status_code == 429  # the cache must bound LLM spend
     assert int(exhausted.headers["Retry-After"]) >= 1
 
     other = await client.get(

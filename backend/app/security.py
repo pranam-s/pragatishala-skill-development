@@ -15,7 +15,7 @@ from app.config import get_settings
 _token_types = Literal["access", "refresh"]
 
 # Every token is bound to this issuer/audience pair and decode enforces both,
-# so tokens minted for (or by) another system never validate here (AR-025).
+# so tokens minted for (or by) another system never validate here.
 _JWT_ISSUER = "pragatishala"
 _JWT_AUDIENCE = "pragatishala-clients"
 

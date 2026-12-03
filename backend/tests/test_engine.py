@@ -273,7 +273,7 @@ def test_multi_alias_skill_keeps_best_level_and_aggregates_hits() -> None:
     assert by_three["Python"].evidence == "mentioned 3x"
 
 
-# --- AR-029: proficiency evidence must not cross clause/sentence boundaries ---
+# --- Proficiency evidence must not cross clause/sentence boundaries ---
 
 
 def test_level_word_does_not_leak_across_sentences() -> None:
@@ -297,7 +297,7 @@ def test_level_between_skills_binds_to_the_left_mention() -> None:
     assert by_name["SQL"].level == "beginner"
 
 
-# --- AR-030: ambiguous aliases must not invent skills from everyday phrases ---
+# --- Ambiguous aliases must not invent skills from everyday phrases ---
 
 
 @pytest.mark.parametrize(
@@ -332,7 +332,7 @@ def test_ambiguous_skills_detected_with_skill_context(phrase: str, expected: set
     assert expected <= names
 
 
-# --- AR2-001: context words must not match as prefixes of unrelated words ---
+# --- Context words must not match as prefixes of unrelated words ---
 
 
 @pytest.mark.parametrize(
@@ -348,7 +348,7 @@ def test_embedded_context_words_do_not_invent_skills(phrase: str) -> None:
     assert {skill.name for skill in result.skills} == set()
 
 
-# --- AR2-003: the ambiguity gate is alias-proximate, not sentence-global ---
+# --- The ambiguity gate is alias-proximate, not sentence-global ---
 
 
 @pytest.mark.parametrize(
@@ -379,11 +379,9 @@ def test_proximate_claims_still_flag_ambiguous_aliases(phrase: str, expected: se
     assert expected <= names
 
 
-# --- AR3-001: lowercase "led" is the dominant leadership claim; only the
-# all-caps acronym "LED" stays gated. X01 is a true AR2 regression (round 1
-# scored it Leadership=expert; the AR2-003 gate dropped Leadership entirely).
-# L01-L04 were under-detected in round 1 too - the gate cemented that. L05-L06
-# are the narrow phrasings the gate kept working; they must stay detected.
+# --- Lowercase "led" is the dominant leadership claim; only the all-caps
+# acronym "LED" stays gated. X01 and L01-L04 are real leadership phrasings
+# that previously dropped out; L05-L06 are the narrow phrasings that worked.
 
 
 @pytest.mark.parametrize(
@@ -419,7 +417,7 @@ def test_led_migration_regression_scores_both_skills() -> None:
     [
         "I replaced the LED lights in the studio.",
         "The LED at the stadium flickered all night.",
-        "The knowledge base article led to a fix.",  # causative "led to" (AR2-001)
+        "The knowledge base article led to a fix.",  # causative "led to"
         "Reading led me to believe otherwise.",  # causative "led me to"
     ],
 )
@@ -428,7 +426,7 @@ def test_led_acronym_and_causative_stay_silent(phrase: str) -> None:
     assert {skill.name for skill in result.skills} == set()
 
 
-# --- AR2-002: remaining homograph aliases must be gated like c/go/led ---
+# --- Remaining homograph aliases must be gated like c/go/led ---
 
 
 @pytest.mark.parametrize(
@@ -462,7 +460,7 @@ def test_homograph_claims_still_land(phrase: str, expected: set[str]) -> None:
     assert expected <= names
 
 
-# --- AR3-002: decimal years are one figure, not their fraction digits ---
+# --- Decimal years are one figure, not their fraction digits ---
 
 
 @pytest.mark.parametrize(
@@ -479,8 +477,8 @@ def test_decimal_years_score_as_one_figure(phrase: str, expected: str) -> None:
     assert by_name["Python"].level == expected
 
 
-# --- AR3-005: discourse boundaries void years binding; the no-boundary
-# token budget widens to six ---
+# --- Discourse boundaries void years binding; the no-boundary token budget
+# widens to six ---
 
 
 def test_years_before_a_discourse_boundary_do_not_bind() -> None:
@@ -503,7 +501,7 @@ def test_trailing_figure_after_comma_still_binds() -> None:
     assert by_name["Python"].level == "expert"
 
 
-# --- AR3-011: ASP.NET is invisible to the leading-dot lookbehind ---
+# --- ASP.NET is invisible to the leading-dot lookbehind ---
 
 
 def test_asp_dot_net_is_detected_as_csharp() -> None:
@@ -512,7 +510,7 @@ def test_asp_dot_net_is_detected_as_csharp() -> None:
     assert names == {"C#"}  # the .net alias cannot double-count inside asp.net
 
 
-# --- AR3-008: bare prepositions before an alias are not usage evidence ---
+# --- Bare prepositions before an alias are not usage evidence ---
 
 
 @pytest.mark.parametrize(
@@ -534,7 +532,7 @@ def test_weak_preceder_counts_with_a_nearby_skill_mention() -> None:
     assert {"Node.js", "REST APIs"} <= names
 
 
-# --- AR3-004: homograph fabrications that survived proximity gating ---
+# --- Homograph fabrications that survived proximity gating ---
 
 
 @pytest.mark.parametrize(
@@ -567,7 +565,7 @@ def test_homograph_sense_checks_keep_genuine_claims(phrase: str, expected: set[s
     assert expected <= names
 
 
-# --- AR2-004: abbreviation dots must not split skill sentences ---
+# --- Abbreviation dots must not split skill sentences ---
 
 
 @pytest.mark.parametrize(
@@ -580,14 +578,14 @@ def test_homograph_sense_checks_keep_genuine_claims(phrase: str, expected: set[s
 def test_abbreviation_dots_keep_level_words_in_scope(phrase: str) -> None:
     result = _rule_based_assessment(phrase, None)
     by_name = {skill.name: skill for skill in result.skills}
-    # The abbreviation dots no longer split the sentence (AR2-004), and the
-    # level word is shared across the comma list (AR3-003): both skills read
-    # as expert instead of only the first-listed one.
+    # The abbreviation dots no longer split the sentence, and the level word
+    # is shared across the comma list: both skills read as expert instead of
+    # only the first-listed one.
     assert by_name["Python"].level == "expert"
     assert by_name["SQL"].level == "expert"
 
 
-# --- AR3-003: a clause's level word covers every sibling in its list ---
+# --- A clause's level word covers every sibling in its list ---
 
 
 @pytest.mark.parametrize(
@@ -632,7 +630,7 @@ def test_level_word_sharing_stops_at_another_skills_years_figure() -> None:
     assert by_name["Rust"].level == "beginner"  # mention only, not Python's expert
 
 
-# --- AR2-006: experience figures must not leak across domains in a clause ---
+# --- Experience figures must not leak across domains in a clause ---
 
 
 def test_years_in_another_domain_do_not_bind() -> None:
