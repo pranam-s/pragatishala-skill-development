@@ -1,6 +1,3 @@
-import { useState } from "react";
-import type { FormEvent } from "react";
-import { Link as RouterLink } from "react-router-dom";
 import {
   Button,
   Container,
@@ -13,6 +10,9 @@ import {
   Text,
   Textarea,
 } from "@chakra-ui/react";
+import type { FormEvent } from "react";
+import { useState } from "react";
+import { Link as RouterLink } from "react-router-dom";
 import { api } from "../api/client";
 import type { Assessment } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
@@ -100,7 +100,10 @@ export default function SkillAssessment() {
                 Estimated readiness: <strong>{assessment.result.readiness_score} / 100</strong>
               </Text>
               <Text fontSize="sm" color="fg.muted">
-                Engine used: {assessment.engine_used === "rule_based" ? "offline rule-based" : assessment.engine_used}
+                Engine used:{" "}
+                {assessment.engine_used === "rule_based"
+                  ? "offline rule-based"
+                  : assessment.engine_used}
               </Text>
             </Stack>
 

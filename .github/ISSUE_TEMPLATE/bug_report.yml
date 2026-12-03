@@ -1,0 +1,51 @@
+name: Bug report
+description: Report a defect in the backend, frontend, or documentation.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the unexpected behavior and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Commands, API requests, or UI steps that trigger the issue.
+      placeholder: |
+        1. Start the backend with `uv run uvicorn app.main:app`
+        2. Open `/assessment` in the frontend
+        3. Submit...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Backend
+        - Frontend
+        - Accessibility
+        - Documentation
+        - CI / Tooling
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, Node.js version, and browser if UI-related.
+      placeholder: |
+        - OS:
+        - Python:
+        - Node.js:
+        - Browser:
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output or errors
+      description: Paste stack traces or terminal output without secrets or API keys.
+      render: shell

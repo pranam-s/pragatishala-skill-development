@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { api, ApiError } from "../api/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, api } from "../api/client";
 import type { LearningPath } from "../api/types";
 import { renderWithProviders } from "../test/helpers";
 import LearningPathPage from "./LearningPath";
@@ -46,9 +46,7 @@ const samplePath: LearningPath = {
 describe("LearningPathPage", () => {
   it("offers a generate button before any path exists", () => {
     renderWithProviders(<LearningPathPage />);
-    expect(
-      screen.getByRole("button", { name: /generate my learning path/i }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /generate my learning path/i })).toBeInTheDocument();
   });
 
   it("generates a path and renders modules as an ordered list", async () => {

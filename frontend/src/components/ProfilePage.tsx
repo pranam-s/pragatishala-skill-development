@@ -1,17 +1,8 @@
-import { useState } from "react";
+import { Button, Field, Heading, Input, NativeSelect, Stack, Text } from "@chakra-ui/react";
 import type { FormEvent } from "react";
-import {
-  Button,
-  Field,
-  Heading,
-  Input,
-  NativeSelect,
-  Stack,
-  Text,
-} from "@chakra-ui/react";
+import { useState } from "react";
 import { EXPERIENCE_LEVELS } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
-
 
 /**
  * Profile management: edit the fields the backend exposes. The email address

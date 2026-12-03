@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import type { Assessment } from "../api/types";
 import { mockUser, renderWithProviders } from "../test/helpers";
@@ -42,16 +42,16 @@ describe("SkillAssessment", () => {
     renderWithProviders(<SkillAssessment />, { route: "/assessment" });
 
     expect(screen.getByLabelText(/your skills and experience/i)).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /assess my skills/i }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /assess my skills/i })).toBeInTheDocument();
   });
 
   it("submits the narrative and renders the structured result", async () => {
     const user = userEvent.setup();
     const assessSpy = vi
       .spyOn(api, "runAssessment")
-      .mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve(sampleAssessment), 10)));
+      .mockImplementation(
+        () => new Promise((resolve) => setTimeout(() => resolve(sampleAssessment), 10)),
+      );
     renderSignedIn();
 
     await user.type(

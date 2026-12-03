@@ -1,13 +1,12 @@
-import { Navigate, Route, Routes } from "react-router-dom";
 import { Container, Heading, List, Text, VStack } from "@chakra-ui/react";
-import { Link as RouterLink } from "react-router-dom";
+import { Navigate, Route, Link as RouterLink, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import Footer from "./components/Footer";
 import LearningPath from "./components/LearningPath";
 import LoginPage from "./components/LoginPage";
 import Navbar from "./components/Navbar";
-import ProtectedRoute from "./components/ProtectedRoute";
 import ProfilePage from "./components/ProfilePage";
+import ProtectedRoute from "./components/ProtectedRoute";
 import RegistrationPage from "./components/RegistrationPage";
 import RouteTitle from "./components/RouteTitle";
 import SkillAssessment from "./components/SkillAssessment";
@@ -61,10 +60,7 @@ function AppRoutes() {
   const { user } = useAuth();
   return (
     <Routes>
-      <Route
-        path="/"
-        element={user ? <Navigate to="/assessment" replace /> : <HomePage />}
-      />
+      <Route path="/" element={user ? <Navigate to="/assessment" replace /> : <HomePage />} />
       <Route path="/login" element={user ? <Navigate to="/assessment" replace /> : <LoginPage />} />
       <Route
         path="/register"

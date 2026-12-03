@@ -1,4 +1,4 @@
-import { HStack, Heading, Button, Text, Flex } from "@chakra-ui/react";
+import { Button, Flex, Heading, HStack, Text } from "@chakra-ui/react";
 import { NavLink as RouterNavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 

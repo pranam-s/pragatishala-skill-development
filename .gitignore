@@ -18,6 +18,9 @@ __pycache__/
 .coverage.*
 htmlcov/
 coverage.xml
+build/
+dist/
+*.egg-info/
 
 # Frontend
 node_modules/
@@ -30,8 +33,13 @@ frontend/playwright-report/
 # Runtime SQLite databases
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
 
-# Logs / OS noise
+# Editors / Logs / OS noise
+.vscode/
+.idea/
+*.swp
 *.log
 .DS_Store
 Thumbs.db
