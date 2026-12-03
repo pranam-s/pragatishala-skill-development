@@ -7,12 +7,10 @@
  * docs/adr/0002-authentication.md.
  */
 
-/* eslint-disable react-refresh/only-export-components -- provider and hook form one cohesive auth module */
-
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { api, clearTokens, getAccessToken, setTokens } from "../api/client";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { RegisterPayload } from "../api/client";
+import { api, clearTokens, getAccessToken, setTokens } from "../api/client";
 import type { User } from "../api/types";
 
 interface AuthState {
@@ -74,9 +72,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateProfile = useCallback(
-    async (
-      payload: Partial<Pick<User, "full_name" | "target_role" | "experience_level">>,
-    ) => {
+    async (payload: Partial<Pick<User, "full_name" | "target_role" | "experience_level">>) => {
       const updated = await api.updateProfile(payload);
       setUser(updated);
       return updated;

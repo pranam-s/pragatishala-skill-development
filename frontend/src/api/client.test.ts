@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, clearTokens, setTokens } from "../api/client";
+import { ApiError, api, clearTokens, setTokens } from "../api/client";
 
 const jsonBody = (data: unknown, status = 200) =>
   Promise.resolve(
@@ -37,22 +37,20 @@ describe("api client", () => {
     const [, init] = fetchSpy.mock.calls[0];
     expect(init?.method).toBe("POST");
     expect(String(init?.body)).toContain("username=me%40example.com");
-    expect((init?.headers as Record<string, string>)["Content-Type"]).toBe(
+    expect(((init?.headers ?? {}) as Record<string, string>)["Content-Type"]).toBe(
       "application/x-www-form-urlencoded",
     );
   });
 
   it("attaches the bearer token to authenticated requests", async () => {
     setTokens({ access_token: "tok-1", refresh_token: "ref-1" });
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(() => jsonBody(mockUserBody));
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => jsonBody(mockUserBody));
 
     await api.me();
 
     const [url, init] = fetchSpy.mock.calls[0];
     expect(url).toBe("/api/v1/auth/me");
-    expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer tok-1");
+    expect(((init?.headers ?? {}) as Record<string, string>).Authorization).toBe("Bearer tok-1");
   });
 
   it("refreshes once on a 401 and retries the original request", async () => {
@@ -70,7 +68,9 @@ describe("api client", () => {
       }
       meCalls += 1;
       if (meCalls === 1) {
-        return Promise.resolve(new Response(JSON.stringify({ detail: "expired" }), { status: 401 }));
+        return Promise.resolve(
+          new Response(JSON.stringify({ detail: "expired" }), { status: 401 }),
+        );
       }
       return jsonBody(mockUserBody);
     });
@@ -87,9 +87,9 @@ describe("api client", () => {
       jsonBody({ detail: "an account with a@b.com already exists" }, 409),
     );
 
-    await expect(
-      api.register({ email: "a@b.com", password: "password123" }),
-    ).rejects.toMatchObject({ name: "ApiError", status: 409 });
+    await expect(api.register({ email: "a@b.com", password: "password123" })).rejects.toMatchObject(
+      { name: "ApiError", status: 409 },
+    );
   });
 
   it("uses the first validation message for 422 responses", async () => {

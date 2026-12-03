@@ -1,10 +1,9 @@
-import { useState } from "react";
-import type { FormEvent } from "react";
-import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { Button, Field, Heading, Input, Link, NativeSelect, Stack, Text } from "@chakra-ui/react";
+import type { FormEvent } from "react";
+import { useState } from "react";
+import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { EXPERIENCE_LEVELS } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
-
 
 /**
  * Registration page. Creates the account, signs the user in, and routes them

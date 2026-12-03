@@ -3,12 +3,12 @@
  * network calls are stubbed with `vi.spyOn(api, ...)` in each test.
  */
 
+import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
 import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
-import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
-import { AuthProvider } from "../auth/AuthContext";
 import type { User } from "../api/types";
+import { AuthProvider } from "../auth/AuthContext";
 
 export const mockUser: User = {
   id: 1,

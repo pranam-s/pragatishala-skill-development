@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { mockTokens, mockUser, renderWithProviders } from "../test/helpers";
 import RegistrationPage from "./RegistrationPage";
@@ -10,7 +10,10 @@ afterEach(() => {
   localStorage.clear();
 });
 
-async function fillForm(user: ReturnType<typeof userEvent.setup>, password = "super-secret-pass-123") {
+async function fillForm(
+  user: ReturnType<typeof userEvent.setup>,
+  password = "super-secret-pass-123",
+) {
   // Sequential typing: concurrent userEvent typings race on re-renders.
   await user.type(screen.getByLabelText(/full name/i), "Asha Verma");
   await user.type(screen.getByLabelText(/email address/i), "asha@example.com");
@@ -25,9 +28,7 @@ describe("RegistrationPage", () => {
     expect(screen.getByLabelText(/^password/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/target role/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/experience level/i)).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /create account/i }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /create account/i })).toBeInTheDocument();
   });
 
   it("registers the account, signs the user in, and stores tokens", async () => {
