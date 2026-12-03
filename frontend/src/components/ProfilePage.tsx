@@ -1,8 +1,10 @@
-import { Button, Field, Heading, Input, NativeSelect, Stack, Text } from "@chakra-ui/react";
+import { Box, Button, Field, Heading, Input, NativeSelect, Stack, Text } from "@chakra-ui/react";
 import type { FormEvent } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { EXPERIENCE_LEVELS } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import { formatDateLabel } from "../utils/format";
 
 /**
  * Profile management: edit the fields the backend exposes. The email address
@@ -10,12 +12,21 @@ import { useAuth } from "../auth/AuthContext";
  */
 export default function ProfilePage() {
   const { user, updateProfile, logout } = useAuth();
+  const navigate = useNavigate();
+
   const [fullName, setFullName] = useState(user?.full_name ?? "");
   const [targetRole, setTargetRole] = useState(user?.target_role ?? "");
   const [experienceLevel, setExperienceLevel] = useState(user?.experience_level ?? "");
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    setFullName(user.full_name);
+    setTargetRole(user.target_role ?? "");
+    setExperienceLevel(user.experience_level ?? "");
+  }, [user]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -36,83 +47,156 @@ export default function ProfilePage() {
     }
   }
 
+  async function handleLogout() {
+    await logout();
+    navigate("/login");
+  }
+
   if (!user) return null;
 
+  const memberSince = formatDateLabel(user.created_at);
+
   return (
-    <Stack as="main" gap={6} maxW="md" mx="auto" pt={10}>
-      <Heading size="2xl">Your profile</Heading>
+    <Box maxW="md" mx="auto" w="full">
+      <Box
+        bg="bg.panel"
+        borderWidth="1px"
+        borderColor="border.subtle"
+        borderRadius="xl"
+        p={{ base: 6, md: 8 }}
+        boxShadow="xs"
+      >
+        <Stack gap={6}>
+          <Heading as="h1" size="2xl">
+            Your profile
+          </Heading>
 
-      {error ? (
-        <Text role="alert" color="fg.error" fontWeight="bold">
-          {error}
-        </Text>
-      ) : null}
-      {saved ? (
-        <Text role="status" color="fg.success" fontWeight="bold">
-          Profile saved.
-        </Text>
-      ) : null}
+          {error ? (
+            <Box
+              role="alert"
+              bg="#FEF2F2"
+              borderWidth="1px"
+              borderColor="#FCA5A5"
+              borderRadius="md"
+              p={3}
+            >
+              <Text color="fg.error" fontWeight="semibold">
+                {error}
+              </Text>
+            </Box>
+          ) : null}
 
-      <form onSubmit={handleSubmit} noValidate>
-        <Stack gap={4}>
-          <Field.Root id="profile-email">
-            <Field.Label>Email address</Field.Label>
-            <Input type="email" value={user.email} readOnly />
-            <Field.HelperText>Your email cannot be changed.</Field.HelperText>
-          </Field.Root>
+          {saved ? (
+            <Box
+              role="status"
+              bg="#ECF7F5"
+              borderWidth="1px"
+              borderColor="#A5D8D0"
+              borderRadius="md"
+              p={3}
+            >
+              <Text color="fg.success" fontWeight="semibold">
+                Profile saved.
+              </Text>
+            </Box>
+          ) : null}
 
-          <Field.Root id="profile-name">
-            <Field.Label>Full name</Field.Label>
-            <Input
-              type="text"
-              value={fullName}
-              onChange={(event) => setFullName(event.target.value)}
-              disabled={busy}
-            />
-          </Field.Root>
+          <form onSubmit={handleSubmit} noValidate>
+            <Stack gap={4}>
+              <Field.Root id="profile-email">
+                <Field.Label>Email address</Field.Label>
+                <Input
+                  type="email"
+                  value={user.email}
+                  readOnly
+                  bg="bg.subtle"
+                  borderColor="#6B7280"
+                />
+                <Field.HelperText color="fg.muted">Your email cannot be changed.</Field.HelperText>
+              </Field.Root>
 
-          <Field.Root id="profile-target-role">
-            <Field.Label>Target role</Field.Label>
-            <Input
-              type="text"
-              placeholder="e.g. Data Analyst"
-              value={targetRole}
-              onChange={(event) => setTargetRole(event.target.value)}
-              disabled={busy}
-            />
-            <Field.HelperText>Used as the default target for new assessments.</Field.HelperText>
-          </Field.Root>
+              <Field.Root id="profile-name">
+                <Field.Label>Full name</Field.Label>
+                <Input
+                  type="text"
+                  name="full-name"
+                  autoComplete="name"
+                  bg="bg.panel"
+                  borderColor="#6B7280"
+                  value={fullName}
+                  onChange={(event) => setFullName(event.target.value)}
+                  disabled={busy}
+                />
+              </Field.Root>
 
-          <Field.Root id="profile-experience">
-            <Field.Label>Experience level</Field.Label>
-            <NativeSelect.Root>
-              <NativeSelect.Field
-                value={experienceLevel}
-                onChange={(event) => setExperienceLevel(event.target.value)}
+              <Field.Root id="profile-target-role">
+                <Field.Label>Target role</Field.Label>
+                <Input
+                  type="text"
+                  name="target-role"
+                  placeholder="e.g. Data Analyst"
+                  bg="bg.panel"
+                  borderColor="#6B7280"
+                  value={targetRole}
+                  onChange={(event) => setTargetRole(event.target.value)}
+                  disabled={busy}
+                />
+                <Field.HelperText color="fg.muted">
+                  Used as the default target for new assessments.
+                </Field.HelperText>
+              </Field.Root>
+
+              <Field.Root id="profile-experience">
+                <Field.Label>Experience level</Field.Label>
+                <NativeSelect.Root disabled={busy}>
+                  <NativeSelect.Field
+                    name="experience-level"
+                    bg="bg.panel"
+                    borderColor="#6B7280"
+                    value={experienceLevel}
+                    onChange={(event) => setExperienceLevel(event.target.value)}
+                  >
+                    <option value="">Prefer not to say</option>
+                    {EXPERIENCE_LEVELS.map((level) => (
+                      <option key={level.value} value={level.value}>
+                        {level.label}
+                      </option>
+                    ))}
+                  </NativeSelect.Field>
+                  <NativeSelect.Indicator />
+                </NativeSelect.Root>
+              </Field.Root>
+
+              <Button
+                type="submit"
+                bg="#B8421B"
+                color="#FFFFFF"
+                _hover={{ bg: "#9A3412" }}
+                _active={{ bg: "#7C2D12" }}
+                loading={busy}
               >
-                <option value="">Prefer not to say</option>
-                {EXPERIENCE_LEVELS.map((level) => (
-                  <option key={level.value} value={level.value}>
-                    {level.label}
-                  </option>
-                ))}
-              </NativeSelect.Field>
-              <NativeSelect.Indicator />
-            </NativeSelect.Root>
-          </Field.Root>
+                {busy ? "Saving…" : "Save changes"}
+              </Button>
+            </Stack>
+          </form>
 
-          <Button type="submit" colorPalette="blue" loading={busy}>
-            {busy ? "Saving…" : "Save changes"}
+          {memberSince ? (
+            <Text fontSize="sm" color="fg.muted">
+              Member since {memberSince}.
+            </Text>
+          ) : null}
+
+          <Button
+            type="button"
+            variant="outline"
+            borderColor="#6B7280"
+            color="fg"
+            onClick={handleLogout}
+          >
+            Log out
           </Button>
         </Stack>
-      </form>
-
-      <Text fontSize="sm" color="fg.muted">
-        Member since {new Date(user.created_at).toLocaleDateString()}.
-      </Text>
-      <Button variant="outline" onClick={logout}>
-        Log out
-      </Button>
-    </Stack>
+      </Box>
+    </Box>
   );
 }

@@ -1,88 +1,143 @@
-import { Button, Flex, Heading, HStack, Text } from "@chakra-ui/react";
+import { Box, Button, Container, Flex, HStack, Link, Text } from "@chakra-ui/react";
 import { NavLink as RouterNavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import BrandMark from "./BrandMark";
 
 const NAV_ITEMS = [
   { to: "/assessment", label: "Assessment" },
   { to: "/learning-path", label: "Learning path" },
+  { to: "/resumes", label: "Resumes" },
+  { to: "/market", label: "Market" },
   { to: "/profile", label: "Profile" },
 ] as const;
 
+const navLinkStyles = {
+  display: "inline-flex",
+  alignItems: "center",
+  minHeight: "40px",
+  paddingInline: "0.5rem",
+  borderRadius: "md",
+  fontSize: "sm",
+  fontWeight: "medium",
+  color: "fg",
+  textDecoration: "none",
+  borderBottomWidth: "2px",
+  borderBottomColor: "transparent",
+  _hover: {
+    color: "#9A3412",
+    textDecoration: "underline",
+  },
+  "&[aria-current='page']": {
+    fontWeight: "bold",
+    color: "#9A3412",
+    borderBottomColor: "#B8421B",
+  },
+} as const;
+
 /**
- * Top navigation. Uses the router's NavLink so the current page is exposed to
- * assistive technology via aria-current="page".
+ * Top site header and primary navigation. Uses Chakra `<Link asChild>` wrapping
+ * React Router's `NavLink` so `aria-current="page"` lives exclusively on the
+ * `<a>` element and screen readers get a clean single announcement.
  */
 export default function Navbar() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
-  function handleLogout() {
-    logout();
+  async function handleLogout() {
+    await logout();
     navigate("/login");
   }
 
   return (
-    <Flex
-      as="nav"
-      aria-label="Main navigation"
-      align="center"
-      justify="space-between"
-      wrap="wrap"
-      gap={4}
-      px={6}
-      py={4}
-      bg="bg.emphasized"
-    >
-      <Heading as="h1" size="lg">
-        <RouterNavLink
-          to={user ? "/assessment" : "/"}
-          style={{ textDecoration: "none", color: "inherit" }}
+    <Box as="header" bg="bg.emphasized" borderBottomWidth="1px" borderColor="border.subtle">
+      <Container maxW="6xl" px={{ base: 4, md: 6 }} py={3}>
+        <Flex
+          as="nav"
+          aria-label="Primary"
+          align="center"
+          justify="space-between"
+          wrap="wrap"
+          gap={4}
         >
-          PragatiShala
-        </RouterNavLink>
-      </Heading>
+          <Link
+            asChild
+            display="inline-flex"
+            alignItems="center"
+            gap={2.5}
+            fontFamily="heading"
+            fontSize="xl"
+            fontWeight="bold"
+            color="fg"
+            textDecoration="none"
+            _hover={{ color: "#9A3412", textDecoration: "none" }}
+          >
+            <RouterNavLink to={user ? "/assessment" : "/"}>
+              <BrandMark size={28} />
+              <Text as="span">PragatiShala</Text>
+            </RouterNavLink>
+          </Link>
 
-      <HStack as="ul" listStyleType="none" gap={5} m={0} p={0}>
-        {user ? (
-          <>
-            {NAV_ITEMS.map((item) => (
-              <Text as="li" key={item.to}>
-                <RouterNavLink to={item.to}>
-                  {({ isActive }) => (
-                    <Text
-                      as="span"
-                      fontWeight={isActive ? "bold" : "normal"}
-                      aria-current={isActive ? "page" : undefined}
-                      textDecoration={isActive ? "underline" : "none"}
-                    >
-                      {item.label}
-                    </Text>
-                  )}
-                </RouterNavLink>
-              </Text>
-            ))}
-            <Text as="li">
-              <Text as="span" color="fg.muted">
-                Signed in as {user.email}
-              </Text>
-            </Text>
-            <Text as="li">
-              <Button size="sm" variant="outline" onClick={handleLogout}>
-                Log out
-              </Button>
-            </Text>
-          </>
-        ) : (
-          <>
-            <Text as="li">
-              <RouterNavLink to="/login">Sign in</RouterNavLink>
-            </Text>
-            <Text as="li">
-              <RouterNavLink to="/register">Register</RouterNavLink>
-            </Text>
-          </>
-        )}
-      </HStack>
-    </Flex>
+          <HStack as="ul" listStyleType="none" gap={{ base: 2, md: 4 }} wrap="wrap" m={0} p={0}>
+            {user ? (
+              <>
+                {NAV_ITEMS.map((item) => (
+                  <Box as="li" key={item.to}>
+                    <Link asChild {...navLinkStyles}>
+                      <RouterNavLink to={item.to}>{item.label}</RouterNavLink>
+                    </Link>
+                  </Box>
+                ))}
+                <Box as="li">
+                  <Text as="span" fontSize="sm" color="fg.muted">
+                    Signed in as {user.email}
+                  </Text>
+                </Box>
+                <Box as="li">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    borderColor="border.emphasized"
+                    color="fg"
+                    bg="bg.panel"
+                    _hover={{ bg: "bg.subtle", borderColor: "fg" }}
+                    onClick={handleLogout}
+                  >
+                    Log out
+                  </Button>
+                </Box>
+              </>
+            ) : (
+              <>
+                <Box as="li">
+                  <Link asChild {...navLinkStyles}>
+                    <RouterNavLink to="/login">Sign in</RouterNavLink>
+                  </Link>
+                </Box>
+                <Box as="li">
+                  <Link
+                    asChild
+                    display="inline-flex"
+                    alignItems="center"
+                    minHeight="40px"
+                    px={4}
+                    borderRadius="md"
+                    fontSize="sm"
+                    fontWeight="bold"
+                    bg="#B8421B"
+                    color="#FFFFFF"
+                    textDecoration="none"
+                    _hover={{ bg: "#9A3412", textDecoration: "none" }}
+                    _active={{ bg: "#7C2D12" }}
+                  >
+                    <RouterNavLink to="/register">Register</RouterNavLink>
+                  </Link>
+                </Box>
+              </>
+            )}
+          </HStack>
+        </Flex>
+      </Container>
+    </Box>
   );
 }
