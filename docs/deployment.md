@@ -48,7 +48,7 @@ location / {
 }
 ```
 
-The SSE route (`GET /api/v1/events`) is excluded from request rate limiting (while capped at 5 concurrent streams per user) and emits `X-Accel-Buffering: no`. Keeping proxy buffering off ensures keep-alive comments flush immediately.
+The SSE route (`GET /api/v1/events`) is excluded from request rate limiting (while capped at 5 concurrent streams per user) and emits `X-Accel-Buffering: no`. Keeping proxy buffering off lets keep-alive comments flush immediately.
 
 ## 4. Secrets and environment
 

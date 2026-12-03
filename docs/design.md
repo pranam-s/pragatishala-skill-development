@@ -6,7 +6,7 @@ This document covers the high-level and low-level design of PragatiShala. Deep p
 
 A user writes a plain-language summary of their experience and target role. PragatiShala detects skills, compares them against the matched role profile, scores readiness from 0 to 100, and builds a milestone-based learning path. Users can also draft and edit resumes, query cached Indian market insights by role, and receive Server-Sent Events when background generations finish.
 
-An optional LLM provider refines output behind strict Pydantic validation, while a deterministic rule-based engine ensures every feature works with zero external API keys.
+An optional LLM provider refines output behind strict Pydantic validation, while a deterministic rule-based engine keeps every feature working with zero external API keys.
 
 ## 2. High-level system design
 
@@ -37,7 +37,7 @@ From `/learning-path`, `generate_learning_path` reads the selected or latest ass
 
 On `/resumes`, `generate_resume` drafts a structured resume JSON document (`headline`, `professional_summary`, `skills`, `experience`, `education`, `projects`) and allows partial `PATCH` updates. On `/market`, `get_market_insights` serves cached role snapshots for 24 hours and enforces a per-user hourly limit on `refresh=true` regenerations.
 
-Screenshots from a live local run (`1440x900`) are stored in [screenshots/](screenshots/) as `01-home.png` through `09-profile.png`.
+Full-page screenshots from a live local run (`1440x900` viewport) are stored in [screenshots/](screenshots/) as `01-home.png` through `09-profile.png`.
 
 ## 4. Module breakdown (LLD)
 

@@ -9,7 +9,7 @@ All notable changes to PragatiShala are documented here. Format follows [Keep a 
 - Raised the `sqlalchemy[asyncio]` floor in `backend/pyproject.toml` to `>=2.1.9` to match `uv.lock` and refreshed the lockfile.
 - Synchronized documentation (`README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `frontend/README.md`, `docs/`, and ADRs) with Python 3.13, Node 26 LTS, Biome 2.6.10, TypeScript 7.0.2, refresh token rotation, full frontend parity, and active CI workflows.
 - Updated `LICENSE` copyright years to `2025-2026 Pranam Srivastava`.
-- Replaced `docs/screenshots/` with nine desktop (`1440x900`) screenshots (`01-home.png` through `09-profile.png`) captured against the warm editorial UI and live backend.
+- Replaced `docs/screenshots/` with nine full-page desktop screenshots (`01-home.png` through `09-profile.png`, `1440x900` viewport) captured against the warm editorial UI and live backend.
 
 ### Removed
 
