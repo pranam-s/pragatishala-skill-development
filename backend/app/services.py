@@ -1,17 +1,20 @@
 """Business services bridging routers, the database, and the AI engine."""
 
+import asyncio
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import CursorResult, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.engine import RULE_BASED, SkillEngine
 from app.config import get_settings
-from app.deps import get_user_by_email
+from app.deps import get_user_by_email, user_id_from_subject
 from app.events import EventBus
-from app.models import Assessment, LearningPath, MarketReport, Resume, User
+from app.models import Assessment, LearningPath, MarketReport, RefreshToken, Resume, User
 from app.schemas import (
     AssessmentCreate,
     AssessmentResult,
@@ -22,9 +25,18 @@ from app.schemas import (
     RegisterRequest,
     ResumeContent,
     ResumeGenerateRequest,
+    TokenPair,
     UserUpdate,
 )
-from app.security import hash_password, verify_password
+from app.security import (
+    _DUMMY_HASH,
+    TokenError,
+    create_access_token,
+    create_refresh_token_with_meta,
+    decode_token_claims,
+    hash_password,
+    verify_password,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -53,36 +65,171 @@ async def register_user(session: AsyncSession, payload: RegisterRequest) -> User
         msg = f"an account with {email} already exists"
         raise AlreadyRegisteredError(msg)
 
+    hashed = await asyncio.to_thread(hash_password, payload.password)
     user = User(
         email=email,
-        hashed_password=hash_password(payload.password),
+        hashed_password=hashed,
         full_name=payload.full_name.strip(),
         target_role=payload.target_role,
         experience_level=payload.experience_level,
     )
     session.add(user)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        msg = f"an account with {email} already exists"
+        raise AlreadyRegisteredError(msg) from exc
     await session.refresh(user)
     return user
 
 
 async def authenticate_user(session: AsyncSession, email: str, password: str) -> User:
     """Verify credentials; raises :class:`InvalidCredentialsError` on failure."""
+    if len(password) > 128:
+        raise InvalidCredentialsError("incorrect email or password")
     user = await get_user_by_email(session, email)
     if user is None:
         # Burn comparable time to avoid leaking account existence via timing.
-        verify_password(password, hash_password("dummy-password"))
+        await asyncio.to_thread(verify_password, password, _DUMMY_HASH)
         raise InvalidCredentialsError("incorrect email or password")
-    if not verify_password(password, user.hashed_password):
+    if not await asyncio.to_thread(verify_password, password, user.hashed_password):
         raise InvalidCredentialsError("incorrect email or password")
     return user
 
 
+def _build_token_pair(user_id: int) -> tuple[TokenPair, RefreshToken]:
+    settings = get_settings()
+    refresh_jwt, jti, expires_at = create_refresh_token_with_meta(str(user_id))
+    pair = TokenPair(
+        access_token=create_access_token(str(user_id)),
+        refresh_token=refresh_jwt,
+        expires_in=settings.access_token_expire_minutes * 60,
+    )
+    record = RefreshToken(jti=jti, user_id=user_id, expires_at=expires_at)
+    return pair, record
+
+
+async def issue_token_pair(session: AsyncSession, user_id: int) -> TokenPair:
+    """Mint a new access + refresh token pair and persist the refresh ``jti``."""
+    pair, record = _build_token_pair(user_id)
+    session.add(record)
+    await session.commit()
+    return pair
+
+
+async def revoke_all_user_refresh_tokens(
+    session: AsyncSession, user_id: int, *, now: datetime | None = None
+) -> None:
+    """Mark every active refresh token for *user_id* as revoked."""
+    revoked_at = now or datetime.now(UTC)
+    await session.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=revoked_at)
+    )
+
+
+async def rotate_refresh_token(session: AsyncSession, refresh_token: str) -> TokenPair:
+    """Validate, rotate, and detect reuse of a persisted refresh token."""
+    try:
+        claims = decode_token_claims(refresh_token, expected_type="refresh")
+    except TokenError as exc:
+        raise InvalidCredentialsError("invalid or expired refresh token") from exc
+
+    user_id = user_id_from_subject(claims.subject)
+    if user_id is None or await session.get(User, user_id) is None:
+        raise InvalidCredentialsError("invalid or expired refresh token")
+
+    stored = await session.get(RefreshToken, claims.jti)
+    if stored is None or stored.user_id != user_id:
+        raise InvalidCredentialsError("invalid or expired refresh token")
+
+    now = datetime.now(UTC)
+    if stored.revoked_at is not None:
+        await revoke_all_user_refresh_tokens(session, user_id, now=now)
+        await session.commit()
+        raise InvalidCredentialsError("invalid or expired refresh token")
+
+    if _aware(stored.expires_at) <= now:
+        raise InvalidCredentialsError("invalid or expired refresh token")
+
+    # Conditional update prevents concurrent requests from minting two pairs
+    # from the same single-use refresh token.
+    result = cast(
+        CursorResult[Any],
+        await session.execute(
+            update(RefreshToken)
+            .where(RefreshToken.jti == claims.jti, RefreshToken.revoked_at.is_(None))
+            .values(revoked_at=now)
+        ),
+    )
+    if result.rowcount != 1:
+        await revoke_all_user_refresh_tokens(session, user_id, now=now)
+        await session.commit()
+        raise InvalidCredentialsError("invalid or expired refresh token")
+
+    pair, new_record = _build_token_pair(user_id)
+    session.add(new_record)
+    await session.commit()
+    return pair
+
+
+async def logout_tokens(
+    session: AsyncSession, *, refresh_token: str | None, bearer_token: str | None
+) -> None:
+    """Revoke the supplied refresh token, or all tokens for the authenticated user."""
+    auth_user_id: int | None = None
+    if bearer_token:
+        try:
+            access_claims = decode_token_claims(bearer_token, expected_type="access")
+            auth_user_id = user_id_from_subject(access_claims.subject)
+        except TokenError:
+            auth_user_id = None
+
+    if refresh_token:
+        try:
+            refresh_claims = decode_token_claims(refresh_token, expected_type="refresh")
+        except TokenError:
+            return
+        refresh_user_id = user_id_from_subject(refresh_claims.subject)
+        if refresh_user_id is None:
+            return
+        if auth_user_id is not None and auth_user_id != refresh_user_id:
+            return
+        await session.execute(
+            update(RefreshToken)
+            .where(
+                RefreshToken.jti == refresh_claims.jti,
+                RefreshToken.user_id == refresh_user_id,
+                RefreshToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=datetime.now(UTC))
+        )
+        await session.commit()
+        return
+
+    if auth_user_id is not None:
+        await revoke_all_user_refresh_tokens(session, auth_user_id)
+        await session.commit()
+
+
 def apply_profile_update(user: User, payload: UserUpdate) -> User:
-    """Apply non-null profile updates (caller commits)."""
+    """Apply profile updates onto *user* (caller commits)."""
     changes = payload.model_dump(exclude_unset=True)
     for field_name, value in changes.items():
+        if field_name == "full_name" and isinstance(value, str):
+            value = value.strip()
         setattr(user, field_name, value)
+    return user
+
+
+async def update_profile(session: AsyncSession, user: User, payload: UserUpdate) -> User:
+    """Apply profile updates and persist them."""
+    apply_profile_update(user, payload)
+    session.add(user)
+    await session.commit()
+    await session.refresh(user)
     return user
 
 
@@ -309,7 +456,11 @@ def _normalize_role(role: str) -> str:
 
 
 async def get_market_insights(
-    session: AsyncSession, engine: SkillEngine, role: str, refresh: bool = False
+    session: AsyncSession,
+    engine: SkillEngine,
+    role: str,
+    refresh: bool = False,
+    on_cache_miss: Callable[[], None] | None = None,
 ) -> tuple[MarketInsights, str, datetime, bool, str | None]:
     """Return insights for *role*, using the cache when fresh.
 
@@ -336,6 +487,9 @@ async def get_market_insights(
                 True,
                 report.model_used,
             )
+
+    if on_cache_miss is not None:
+        on_cache_miss()
 
     outcome = await engine.market_insights(role_key)
     value = outcome.value
@@ -393,10 +547,15 @@ __all__ = [
     "get_learning_path",
     "get_market_insights",
     "get_resume",
+    "issue_token_pair",
     "list_assessments",
     "list_learning_paths",
     "list_resumes",
+    "logout_tokens",
     "register_user",
+    "revoke_all_user_refresh_tokens",
+    "rotate_refresh_token",
     "run_assessment",
+    "update_profile",
     "update_resume",
 ]

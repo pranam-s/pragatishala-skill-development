@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.engine import SkillEngine
-from app.database import get_session
+from app.database import get_session, get_session_factory
 from app.events import EventBus, get_event_bus
 from app.models import User
 from app.security import TokenError, decode_token
@@ -28,32 +28,56 @@ def get_skill_engine(request: Request) -> SkillEngine:
 EngineDep = Annotated[SkillEngine, Depends(get_skill_engine)]
 
 
+def _credentials_exception() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def _decode_access_user_id(token: str) -> int:
+    try:
+        subject = decode_token(token, expected_type="access")
+    except TokenError as exc:
+        raise _credentials_exception() from exc
+    user_id = user_id_from_subject(subject)
+    if user_id is None:
+        raise _credentials_exception()
+    return user_id
+
+
 async def get_current_user(
     token: Annotated[str, Depends(oauth2_scheme)],
     session: SessionDep,
 ) -> User:
     """Resolve the authenticated user from a bearer access token."""
-    credentials_exception = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Could not validate credentials",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-    try:
-        subject = decode_token(token, expected_type="access")
-    except TokenError as exc:
-        raise credentials_exception from exc
-
-    user_id = user_id_from_subject(subject)
-    if user_id is None:
-        raise credentials_exception
-
+    user_id = _decode_access_user_id(token)
     user = await session.get(User, user_id)
     if user is None:
-        raise credentials_exception
+        raise _credentials_exception()
+    return user
+
+
+async def get_current_user_stateless(
+    token: Annotated[str, Depends(oauth2_scheme)],
+) -> User:
+    """Resolve the authenticated user using a short-lived session closed before return.
+
+    Used by long-lived streaming endpoints (SSE) so the response generator
+    never pins a pooled database connection across the stream lifetime.
+    """
+    user_id = _decode_access_user_id(token)
+    factory = get_session_factory()
+    async with factory() as session:
+        user = await session.get(User, user_id)
+    if user is None:
+        raise _credentials_exception()
     return user
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+CurrentUserStateless = Annotated[User, Depends(get_current_user_stateless)]
 
 
 def user_id_from_subject(subject: str) -> int | None:

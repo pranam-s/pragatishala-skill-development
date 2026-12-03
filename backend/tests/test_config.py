@@ -124,7 +124,20 @@ def test_market_cache_must_be_non_negative() -> None:
 def test_secret_is_secret() -> None:
     settings = Settings(**VALID)
     assert isinstance(settings.jwt_secret_key, SecretStr)
-    assert "x" * 32 not in str(settings)
+    assert VALID["jwt_secret_key"] not in str(settings)
+    assert VALID["jwt_secret_key"] not in repr(settings)
+
+
+def test_wildcard_cors_origin_rejected() -> None:
+    with pytest.raises(ValidationError, match="cors_origins cannot contain '\\*'"):
+        Settings(**VALID, cors_origins="*")
+
+
+@pytest.mark.parametrize("field", ["ai_timeout_seconds", "sse_keepalive_seconds"])
+@pytest.mark.parametrize("value", [0.0, -1.5])
+def test_non_positive_seconds_rejected(field: str, value: float) -> None:
+    with pytest.raises(ValidationError, match="must be positive"):
+        Settings(**VALID, **{field: value})
 
 
 def test_get_settings_caches(monkeypatch: pytest.MonkeyPatch) -> None:

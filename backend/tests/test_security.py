@@ -13,7 +13,9 @@ from app.security import (
     _create_token,
     create_access_token,
     create_refresh_token,
+    create_refresh_token_with_meta,
     decode_token,
+    decode_token_claims,
     hash_password,
     verify_password,
 )
@@ -68,8 +70,17 @@ def test_malformed_token_rejected() -> None:
 
 def test_wrong_signature_rejected() -> None:
     token = jwt.encode(
-        {"sub": "1", "type": "access", "exp": 4102444800},
+        {
+            "sub": "1",
+            "type": "access",
+            "exp": 4102444800,
+            "iat": 1700000000,
+            "jti": "crafted",
+            "iss": _JWT_ISSUER,
+            "aud": _JWT_AUDIENCE,
+        },
         "another-secret-0123456789abcdef-unit-test",
+        algorithm="HS256",
     )
     with pytest.raises(TokenError, match="invalid"):
         decode_token(token, expected_type="access")
@@ -116,6 +127,8 @@ def test_foreign_audience_rejected() -> None:
             "sub": "42",
             "type": "access",
             "exp": 4102444800,
+            "iat": 1700000000,
+            "jti": "crafted",
             "iss": _JWT_ISSUER,
             "aud": "someone-else",
         },
@@ -124,6 +137,52 @@ def test_foreign_audience_rejected() -> None:
     )
     with pytest.raises(TokenError, match="invalid"):
         decode_token(token, expected_type="access")
+
+
+def test_foreign_issuer_rejected() -> None:
+    """A token minted by another issuer must not validate (AR-025)."""
+    settings = get_settings()
+    token = jwt.encode(
+        {
+            "sub": "42",
+            "type": "access",
+            "exp": 4102444800,
+            "iat": 1700000000,
+            "jti": "crafted",
+            "iss": "someone-else",
+            "aud": _JWT_AUDIENCE,
+        },
+        settings.jwt_secret_key.get_secret_value(),
+        algorithm="HS256",
+    )
+    with pytest.raises(TokenError, match="invalid"):
+        decode_token(token, expected_type="access")
+
+
+def test_refresh_token_meta_and_empty_jti_rejected() -> None:
+    token, jti, expires_at = create_refresh_token_with_meta("99")
+    claims = decode_token_claims(token, expected_type="refresh")
+    assert claims.subject == "99"
+    assert claims.jti == jti
+    assert claims.expires_at.tzinfo is not None
+    assert abs((claims.expires_at - expires_at).total_seconds()) < 2
+
+    settings = get_settings()
+    bad_jti = jwt.encode(
+        {
+            "sub": "42",
+            "type": "access",
+            "exp": 4102444800,
+            "iat": 1700000000,
+            "jti": "",
+            "iss": _JWT_ISSUER,
+            "aud": _JWT_AUDIENCE,
+        },
+        settings.jwt_secret_key.get_secret_value(),
+        algorithm="HS256",
+    )
+    with pytest.raises(TokenError, match="invalid"):
+        decode_token_claims(bad_jti, expected_type="access")
 
 
 def test_token_without_claims_rejected() -> None:

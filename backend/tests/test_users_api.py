@@ -1,6 +1,6 @@
 """End-to-end tests for user profile endpoints."""
 
-from tests.conftest import login_headers, register_user
+from tests.conftest import login_headers
 
 
 async def test_profile_requires_auth(client) -> None:
@@ -10,7 +10,6 @@ async def test_profile_requires_auth(client) -> None:
 
 
 async def test_read_profile(client) -> None:
-    await register_user(client, full_name="Asha", target_role="Data Analyst")
     headers = await login_headers(client, full_name="Asha", target_role="Data Analyst")
     response = await client.get("/api/v1/users/me", headers=headers)
     assert response.status_code == 200
@@ -18,16 +17,21 @@ async def test_read_profile(client) -> None:
 
 
 async def test_update_profile_partial(client) -> None:
-    await register_user(client, full_name="Asha", target_role="Data Analyst")
     headers = await login_headers(client, full_name="Asha", target_role="Data Analyst")
 
     response = await client.patch(
-        "/api/v1/users/me", headers=headers, json={"full_name": "Asha V."}
+        "/api/v1/users/me", headers=headers, json={"full_name": "  Asha V.  "}
     )
     assert response.status_code == 200
     body = response.json()
     assert body["full_name"] == "Asha V."
     assert body["target_role"] == "Data Analyst"  # unchanged
+
+
+async def test_update_profile_null_full_name_rejected(client) -> None:
+    headers = await login_headers(client, full_name="Asha")
+    response = await client.patch("/api/v1/users/me", headers=headers, json={"full_name": None})
+    assert response.status_code == 422
 
 
 async def test_update_profile_all_fields(client) -> None:

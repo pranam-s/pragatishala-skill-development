@@ -14,7 +14,7 @@ import app.security as security_module
 import httpx
 import pytest
 from app.ai.engine import SkillEngine
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.database import dispose_engine, init_db
 from app.deps import get_event_bus
 from app.events import EventBus
@@ -30,6 +30,10 @@ async def _isolated_environment(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> AsyncIterator[None]:
     """Fresh settings + database per test; fast Argon2 parameters."""
+    for key in list(os.environ):
+        if key.startswith("PRAGATISHALA_"):
+            monkeypatch.delenv(key, raising=False)
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
     monkeypatch.setenv("PRAGATISHALA_JWT_SECRET_KEY", TEST_SECRET)
     monkeypatch.setenv(
         "PRAGATISHALA_DATABASE_URL", f"sqlite+aiosqlite:///{(tmp_path / 'test.db').as_posix()}"
@@ -38,40 +42,47 @@ async def _isolated_environment(
     # the limiter state is reset for cross-test isolation.
     monkeypatch.setenv("PRAGATISHALA_AUTH_RATE_LIMIT_PER_MINUTE", "1000")
     monkeypatch.setenv("PRAGATISHALA_GENERATION_RATE_LIMIT_PER_MINUTE", "1000")
-    for var in (
-        "PRAGATISHALA_MARKET_CACHE_MINUTES",
-        "PRAGATISHALA_SSE_KEEPALIVE_SECONDS",
-        "PRAGATISHALA_AI_PROVIDER",
-        "PRAGATISHALA_DEBUG",
-    ):
-        monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(security_module, "_hasher", _FAST_HASHER)
+    has_prev_engine = hasattr(app.state, "skill_engine")
+    prev_engine = getattr(app.state, "skill_engine", None)
     get_settings.cache_clear()
     app.state.rate_limiter.reset()
     await dispose_engine()
-    yield
-    await dispose_engine()
-    get_settings.cache_clear()
+    try:
+        yield
+    finally:
+        if has_prev_engine:
+            app.state.skill_engine = prev_engine
+        elif hasattr(app.state, "skill_engine"):
+            delattr(app.state, "skill_engine")
+        await dispose_engine()
+        get_settings.cache_clear()
 
 
 @pytest.fixture
-async def client() -> AsyncIterator[httpx.AsyncClient]:
-    """HTTP client bound to the app with an initialized (offline) database."""
-    app.state.skill_engine = SkillEngine(None)
+async def initialized_db() -> None:
+    """Initialize the isolated database schema without constructing an HTTP client."""
     await init_db()
+
+
+@pytest.fixture
+async def client(initialized_db: None) -> AsyncIterator[httpx.AsyncClient]:
+    """HTTP client bound to the app with an initialized (offline) database."""
+    del initialized_db
+    app.state.skill_engine = SkillEngine(None)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
         yield http
 
 
 @pytest.fixture
-async def bus_client() -> AsyncIterator[tuple[httpx.AsyncClient, EventBus]]:
+async def bus_client(initialized_db: None) -> AsyncIterator[tuple[httpx.AsyncClient, EventBus]]:
     """Client whose event bus is a per-test instance (event-loop safe)."""
+    del initialized_db
     bus = EventBus()
     app.dependency_overrides[get_event_bus] = lambda: bus
     try:
         app.state.skill_engine = SkillEngine(None)
-        await init_db()
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
             yield http, bus

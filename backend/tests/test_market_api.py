@@ -1,8 +1,13 @@
 """End-to-end tests for market analysis endpoints."""
 
-from app.config import get_settings
+from datetime import UTC, datetime, timedelta
 
-from tests.conftest import login_headers, register_user
+from app.config import get_settings
+from app.database import get_session_factory
+from app.models import MarketReport
+from sqlalchemy import update
+
+from tests.conftest import login_headers
 
 
 async def test_market_requires_auth(client) -> None:
@@ -12,7 +17,6 @@ async def test_market_requires_auth(client) -> None:
 
 
 async def test_market_fresh_then_cached(client) -> None:
-    await register_user(client)
     headers = await login_headers(client)
 
     first = await client.get(
@@ -36,7 +40,6 @@ async def test_market_fresh_then_cached(client) -> None:
 
 
 async def test_market_refresh_flag_invalidates_cache(client) -> None:
-    await register_user(client)
     headers = await login_headers(client)
 
     await client.get("/api/v1/market/insights", headers=headers, params={"role": "Data Analyst"})
@@ -59,7 +62,6 @@ async def test_market_refresh_flag_invalidates_cache(client) -> None:
 async def test_market_cache_disabled_refreshes(client, monkeypatch) -> None:
     monkeypatch.setenv("PRAGATISHALA_MARKET_CACHE_MINUTES", "0")
     get_settings.cache_clear()
-    await register_user(client)
     headers = await login_headers(client)
 
     first = await client.get(
@@ -68,6 +70,14 @@ async def test_market_cache_disabled_refreshes(client, monkeypatch) -> None:
     assert first.status_code == 200
     assert first.json()["cached"] is False
 
+    # Backdate refreshed_at deterministically so the assertion never depends on
+    # wall-clock tick resolution between back-to-back requests.
+    async with get_session_factory()() as session:
+        await session.execute(
+            update(MarketReport).values(refreshed_at=datetime.now(UTC) - timedelta(seconds=5))
+        )
+        await session.commit()
+
     second = await client.get(
         "/api/v1/market/insights", headers=headers, params={"role": "Data Analyst"}
     )
@@ -75,12 +85,30 @@ async def test_market_cache_disabled_refreshes(client, monkeypatch) -> None:
     assert second.json()["cached"] is False  # zero-minute cache always refreshes
 
 
+async def test_market_cache_ttl_expiry_refreshes(client) -> None:
+    headers = await login_headers(client)
+    first = await client.get(
+        "/api/v1/market/insights", headers=headers, params={"role": "Data Analyst"}
+    )
+    assert first.json()["cached"] is False
+
+    async with get_session_factory()() as session:
+        await session.execute(
+            update(MarketReport).values(refreshed_at=datetime.now(UTC) - timedelta(days=2))
+        )
+        await session.commit()
+
+    expired = await client.get(
+        "/api/v1/market/insights", headers=headers, params={"role": "Data Analyst"}
+    )
+    assert expired.status_code == 200
+    assert expired.json()["cached"] is False
+
+
 async def test_market_refresh_budget_is_per_user(client, monkeypatch) -> None:
     monkeypatch.setenv("PRAGATISHALA_MARKET_REFRESH_PER_HOUR", "1")
     get_settings.cache_clear()
-    await register_user(client)
     first_headers = await login_headers(client)
-    await register_user(client, email="user2@example.com")
     second_headers = await login_headers(client, email="user2@example.com")
 
     first = await client.get(
@@ -109,7 +137,6 @@ async def test_market_refresh_budget_is_per_user(client, monkeypatch) -> None:
 async def test_market_refresh_can_be_disabled(client, monkeypatch) -> None:
     monkeypatch.setenv("PRAGATISHALA_MARKET_REFRESH_PER_HOUR", "0")
     get_settings.cache_clear()
-    await register_user(client)
     headers = await login_headers(client)
 
     response = await client.get(
@@ -126,7 +153,6 @@ async def test_market_refresh_can_be_disabled(client, monkeypatch) -> None:
 
 
 async def test_market_unknown_role_uses_fallback(client) -> None:
-    await register_user(client)
     headers = await login_headers(client)
     response = await client.get(
         "/api/v1/market/insights", headers=headers, params={"role": "Quantum Pet Groomer"}
@@ -142,5 +168,9 @@ async def test_market_unknown_role_uses_fallback(client) -> None:
 
 async def test_market_query_validation(client) -> None:
     headers = await login_headers(client)
-    response = await client.get("/api/v1/market/insights", headers=headers, params={"role": "x"})
-    assert response.status_code == 422
+    assert (
+        await client.get("/api/v1/market/insights", headers=headers, params={"role": "x"})
+    ).status_code == 422
+    assert (
+        await client.get("/api/v1/market/insights", headers=headers, params={"role": "   "})
+    ).status_code == 422

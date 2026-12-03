@@ -20,7 +20,7 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    email: Mapped[str] = mapped_column(String(320), unique=True, index=True, nullable=False)
+    email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     full_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     target_role: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -39,6 +39,25 @@ class User(Base):
     resumes: Mapped[list["Resume"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    refresh_tokens: Mapped[list["RefreshToken"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+
+
+class RefreshToken(Base):
+    """Persisted refresh token supporting rotation and revocation."""
+
+    __tablename__ = "refresh_tokens"
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    user: Mapped[User] = relationship(back_populates="refresh_tokens")
 
 
 class Assessment(Base):
@@ -99,7 +118,7 @@ class MarketReport(Base):
     __table_args__ = (UniqueConstraint("role", name="uq_market_reports_role"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    role: Mapped[str] = mapped_column(String(120), unique=True, index=True, nullable=False)
+    role: Mapped[str] = mapped_column(String(120), nullable=False)
     content: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     engine_used: Mapped[str] = mapped_column(String(40), nullable=False, default="rule_based")
     # LLM model that generated the content (None for rule_based/legacy rows);

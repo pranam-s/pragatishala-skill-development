@@ -1,6 +1,6 @@
 """End-to-end tests for skill assessment endpoints."""
 
-from tests.conftest import login_headers, register_user
+from tests.conftest import login_headers
 
 NARRATIVE = (
     "I have 3 years of experience building REST APIs with Python and FastAPI, "
@@ -9,7 +9,6 @@ NARRATIVE = (
 
 
 async def _make_user(client, email: str = "user1@example.com") -> dict[str, str]:
-    await register_user(client, email=email)
     return await login_headers(client, email=email)
 
 
@@ -38,7 +37,6 @@ async def test_create_assessment(client) -> None:
 
 
 async def test_create_assessment_falls_back_to_profile_role(client) -> None:
-    await register_user(client, target_role="Data Analyst")
     headers = await login_headers(client, target_role="Data Analyst")
     response = await client.post(
         "/api/v1/assessments", headers=headers, json={"input_text": NARRATIVE}
@@ -51,6 +49,10 @@ async def test_create_assessment_validation(client) -> None:
     headers = await _make_user(client)
     short = await client.post("/api/v1/assessments", headers=headers, json={"input_text": "hi"})
     assert short.status_code == 422
+    spaces = await client.post(
+        "/api/v1/assessments", headers=headers, json={"input_text": " " * 25}
+    )
+    assert spaces.status_code == 422
     long = await client.post(
         "/api/v1/assessments", headers=headers, json={"input_text": "x" * 8001}
     )
@@ -93,6 +95,24 @@ async def test_other_users_assessment_is_404(client) -> None:
     second = await _make_user(client, email="second@example.com")
     response = await client.get(f"/api/v1/assessments/{created['id']}", headers=second)
     assert response.status_code == 404
+    listed = await client.get("/api/v1/assessments", headers=second)
+    assert listed.status_code == 200
+    assert listed.json() == []
+
+
+async def test_create_assessment_publishes_event(bus_client) -> None:
+    client, bus = bus_client
+    headers = await _make_user(client)
+    user_id = (await client.get("/api/v1/users/me", headers=headers)).json()["id"]
+    queue = bus.subscribe(user_id)
+
+    response = await client.post(
+        "/api/v1/assessments", headers=headers, json={"input_text": NARRATIVE}
+    )
+    assert response.status_code == 201
+    event = queue.get_nowait()
+    assert event["type"] == "assessment.completed"
+    assert event["payload"]["assessment_id"] == response.json()["id"]
 
 
 async def test_invalid_assessment_id(client) -> None:

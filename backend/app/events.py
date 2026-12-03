@@ -10,36 +10,52 @@ Phase 3 upgrade (see docs/adr/0004).
 
 import asyncio
 import logging
+from collections import OrderedDict
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+MAX_SUBSCRIBERS_PER_USER = 5
+MAX_TRACKED_USERS = 10_000
+
+
+class TooManySubscribersError(Exception):
+    """Raised when a user exceeds the concurrent SSE subscriber limit."""
 
 
 class EventBus:
     """Per-user fan-out of JSON-serializable events."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        max_subscribers_per_user: int = MAX_SUBSCRIBERS_PER_USER,
+        max_tracked_users: int = MAX_TRACKED_USERS,
+    ) -> None:
         self._subscribers: dict[int, set[asyncio.Queue[dict[str, Any]]]] = {}
         # Monotonic per-user counters: a client seeing a gap in ``seq`` knows
         # backpressure dropped events and it must re-sync via REST.
-        self._sequences: dict[int, int] = {}
-        self._lock = asyncio.Lock()
+        self._sequences: OrderedDict[int, int] = OrderedDict()
+        self._max_subscribers_per_user = max_subscribers_per_user
+        self._max_tracked_users = max_tracked_users
 
-    async def subscribe(self, user_id: int) -> asyncio.Queue[dict[str, Any]]:
+    def subscribe(self, user_id: int) -> asyncio.Queue[dict[str, Any]]:
         """Register a queue for *user_id* and return it."""
+        queues = self._subscribers.get(user_id)
+        if queues is not None and len(queues) >= self._max_subscribers_per_user:
+            msg = "too many concurrent event streams"
+            raise TooManySubscribersError(msg)
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=100)
-        async with self._lock:
-            self._subscribers.setdefault(user_id, set()).add(queue)
+        self._subscribers.setdefault(user_id, set()).add(queue)
         return queue
 
-    async def unsubscribe(self, user_id: int, queue: asyncio.Queue[dict[str, Any]]) -> None:
+    def unsubscribe(self, user_id: int, queue: asyncio.Queue[dict[str, Any]]) -> None:
         """Remove a previously registered queue."""
-        async with self._lock:
-            queues = self._subscribers.get(user_id)
-            if queues is not None:
-                queues.discard(queue)
-                if not queues:
-                    del self._subscribers[user_id]
+        queues = self._subscribers.get(user_id)
+        if queues is not None:
+            queues.discard(queue)
+            if not queues:
+                del self._subscribers[user_id]
 
     async def publish(self, user_id: int, event: dict[str, Any]) -> None:
         """Fan *event* out to every subscriber of *user_id*.
@@ -48,9 +64,12 @@ class EventBus:
         warning. The stamped ``seq`` lets clients detect the gap and re-fetch
         authoritative state via REST.
         """
-        async with self._lock:
-            queues = list(self._subscribers.get(user_id, ()))
-            sequence = self._sequences[user_id] = self._sequences.get(user_id, 0) + 1
+        queues = list(self._subscribers.get(user_id, ()))
+        sequence = self._sequences.get(user_id, 0) + 1
+        self._sequences[user_id] = sequence
+        self._sequences.move_to_end(user_id)
+        while len(self._sequences) > self._max_tracked_users:
+            self._sequences.popitem(last=False)
         stamped = {**event, "seq": sequence}
         for queue in queues:
             try:

@@ -1,7 +1,9 @@
 """Tests for database engine/session lifecycle."""
 
+import asyncio
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -9,6 +11,7 @@ from app.ai.engine import SkillEngine
 from app.config import get_settings
 from app.database import (
     Base,
+    _build_engine,
     dispose_engine,
     get_engine,
     get_session,
@@ -20,7 +23,7 @@ from app.models import User
 from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.conftest import login_headers, register_user
+from tests.conftest import login_headers
 
 
 def _database_path() -> str:
@@ -145,9 +148,42 @@ async def test_market_endpoint_works_on_a_pre_upgrade_database() -> None:
     await init_db()
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
-        await register_user(http)
         headers = await login_headers(http)
         response = await http.get(
             "/api/v1/market/insights", headers=headers, params={"role": "Data Analyst"}
         )
     assert response.status_code == 200  # was a 500 before the startup upgrade
+
+
+async def test_sqlite_pragmas_and_no_duplicate_indexes(initialized_db: None) -> None:
+    del initialized_db
+    async with get_engine().connect() as conn:
+        fk = (await conn.execute(text("PRAGMA foreign_keys"))).scalar_one()
+        bt = (await conn.execute(text("PRAGMA busy_timeout"))).scalar_one()
+        jm = (await conn.execute(text("PRAGMA journal_mode"))).scalar_one()
+        users_indexes = (await conn.execute(text("PRAGMA index_list('users')"))).all()
+        market_indexes = (await conn.execute(text("PRAGMA index_list('market_reports')"))).all()
+    assert fk == 1
+    assert bt == 5000
+    assert jm == "wal"
+    assert len(users_indexes) == 1
+    assert len(market_indexes) == 1
+
+
+async def test_concurrent_init_db_is_safe() -> None:
+    await asyncio.gather(init_db(), init_db())
+    assert await _applied_upgrade_versions() == ["0002-market-reports-model-used"]
+
+
+def test_non_sqlite_build_engine_sets_pool_pre_ping(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_create(url: str, **kwargs: Any) -> object:
+        captured["url"] = url
+        captured["kwargs"] = kwargs
+        return object()
+
+    monkeypatch.setattr("app.database.create_async_engine", fake_create)
+    _build_engine("mysql+aiomysql://user:pass@db.example.com:3306/app")
+    assert captured["kwargs"]["pool_pre_ping"] is True
+    assert captured["kwargs"]["pool_recycle"] == 1800

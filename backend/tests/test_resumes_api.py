@@ -1,6 +1,6 @@
 """End-to-end tests for resume endpoints."""
 
-from tests.conftest import login_headers, register_user
+from tests.conftest import login_headers
 
 GENERATE = {
     "target_role": "Data Analyst",
@@ -14,7 +14,6 @@ GENERATE = {
 
 
 async def test_generate_resume(client) -> None:
-    await register_user(client, full_name="Asha Verma")
     headers = await login_headers(client, full_name="Asha Verma")
 
     response = await client.post("/api/v1/resumes/generate", headers=headers, json=GENERATE)
@@ -41,6 +40,16 @@ async def test_generate_resume_validation(client) -> None:
     headers = await login_headers(client)
     response = await client.post("/api/v1/resumes/generate", headers=headers, json={})
     assert response.status_code == 422  # target_role required
+    blank_role = await client.post(
+        "/api/v1/resumes/generate", headers=headers, json={"target_role": "   "}
+    )
+    assert blank_role.status_code == 422
+    long_skill = await client.post(
+        "/api/v1/resumes/generate",
+        headers=headers,
+        json={"target_role": "Data Analyst", "skills": ["x" * 81]},
+    )
+    assert long_skill.status_code == 422
 
 
 async def test_list_and_get_resumes(client) -> None:
@@ -103,3 +112,20 @@ async def test_patch_foreign_resume_404(client) -> None:
         f"/api/v1/resumes/{created['id']}", headers=other, json={"title": "Hijacked"}
     )
     assert response.status_code == 404
+    assert (await client.get(f"/api/v1/resumes/{created['id']}", headers=other)).status_code == 404
+    listed = await client.get("/api/v1/resumes", headers=other)
+    assert listed.status_code == 200
+    assert listed.json() == []
+
+
+async def test_generate_resume_publishes_event(bus_client) -> None:
+    client, bus = bus_client
+    headers = await login_headers(client)
+    user_id = (await client.get("/api/v1/users/me", headers=headers)).json()["id"]
+    queue = bus.subscribe(user_id)
+
+    response = await client.post("/api/v1/resumes/generate", headers=headers, json=GENERATE)
+    assert response.status_code == 201
+    event = queue.get_nowait()
+    assert event["type"] == "resume.completed"
+    assert event["payload"]["resume_id"] == response.json()["id"]

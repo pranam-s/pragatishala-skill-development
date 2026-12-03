@@ -89,7 +89,7 @@ _CAUSATIVE_LED_LOOKAHEAD = 20
 # (AR3-004). Veto patterns void a gated match: the infinitive ("ready to go
 # home"), the adjective construction ("the swift development of the feature"),
 # and article usage ("a node in the database cluster") are not skill talk.
-# Cue patterns demand domain words nearby for the pairs whose everydays sense
+# Cue patterns demand domain words nearby for the pairs whose everyday sense
 # otherwise reads exactly like a claim ("Updated my CV with new skills",
 # "wrote a lambda expression").
 _SPAN_VETOES: dict[str, tuple[re.Pattern[str], ...]] = {
@@ -123,6 +123,16 @@ _USAGE_PRECEDER_SPAN = 16
 # "there's money in Go"); they only count when a neighbouring skill mention
 # corroborates them ("REST APIs with Node") (AR3-008).
 _WEAK_PRECEDERS = frozenset({"in", "with"})
+
+_MENTION_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
+    (
+        skill.name,
+        alias.lower(),
+        re.compile(rf"(?<![a-z0-9]){re.escape(alias.lower())}(?![a-z0-9-])"),
+    )
+    for skill in SKILLS
+    for alias in (skill.name, *skill.aliases)
+)
 
 
 @dataclass(frozen=True)
@@ -180,8 +190,7 @@ def _mention_spans(text: str) -> list[tuple[int, int, str, str]]:
     "go-to person" is a compound word, not the Go language (AR3-004).
     """
     candidates: list[tuple[int, int, str, str]] = []
-    for canonical, alias in _alias_pairs():
-        pattern = re.compile(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9-])")
+    for canonical, alias, pattern in _MENTION_PATTERNS:
         for match in pattern.finditer(text):
             candidates.append((match.start(), match.end(), canonical, alias))
     candidates.sort(key=lambda span: (span[0], -span[1]))
@@ -312,53 +321,65 @@ def _score_mentions(text: str) -> dict[str, SkillScore]:
     """Score every skill mention using only its own clause as evidence."""
     lowered = text.lower()
     masked = _sentence_dot_mask(lowered)
-    spans = _mention_spans(lowered)
-    kept: list[tuple[int, int, str, str]] = []
-    for index, (start, end, _canonical, alias) in enumerate(spans):
+    raw_spans = _mention_spans(lowered)
+    confirmed: list[tuple[int, int, str, str]] = []
+    pending_ambiguous: list[tuple[int, int, str, str, int, int]] = []
+    for span in raw_spans:
+        start, end, _canonical, alias = span
         if alias == "led" and _CAUSATIVE_LED.search(lowered, end, end + _CAUSATIVE_LED_LOOKAHEAD):
             continue
         if alias in _AMBIGUOUS_ALIASES and _context_required(text, alias, start, end):
             left, right = _sentence_bounds(masked, start, end)
-            if not _is_skill_context(lowered, left, right, start, end, spans):
-                continue
             if not _alias_sense_holds(lowered, alias, left, right, start, end):
                 continue
-        kept.append(spans[index])
-    spans = kept
+            pending_ambiguous.append((start, end, span[2], alias, left, right))
+        else:
+            confirmed.append(span)
+
+    # Weak preceders ("in Node", "with Go") may only be corroborated by already
+    # confirmed skill mentions, never by rejected homographs (e.g. "LED").
+    while pending_ambiguous:
+        still_pending: list[tuple[int, int, str, str, int, int]] = []
+        progressed = False
+        for item in pending_ambiguous:
+            start, end, canonical, alias, left, right = item
+            if _is_skill_context(lowered, left, right, start, end, confirmed):
+                confirmed.append((start, end, canonical, alias))
+                progressed = True
+            else:
+                still_pending.append(item)
+        if not progressed:
+            break
+        pending_ambiguous = still_pending
+
+    spans = sorted(confirmed, key=lambda span: span[0])
 
     scores: dict[str, SkillScore] = {}
     for skill in SKILLS:
-        aliases = {alias.lower() for alias in (skill.name, *skill.aliases)}
-        hits_by_alias = {alias: sum(1 for span in spans if span[3] == alias) for alias in aliases}
-        if not any(hits_by_alias.values()):
+        skill_spans = [(index, span) for index, span in enumerate(spans) if span[2] == skill.name]
+        if not skill_spans:
             continue
+        total_hits = len(skill_spans)
         best_rank = 0
         best_level = "beginner"
-        best_alias_hits = 1
-        for alias, hits in hits_by_alias.items():
-            if not hits:
-                continue
-            for index, (start, end, _canonical, span_alias) in enumerate(spans):
-                if span_alias != alias:
-                    continue
-                sentence_left, sentence_right = _sentence_bounds(masked, start, end)
-                scope_left, scope_right = _scope_bounds(spans, index, sentence_left, sentence_right)
-                scope = lowered[scope_left:scope_right]
-                years = _years_for_scope(scope, start - scope_left)
-                level = _level_for(scope, hits, years)
-                if years is None and not _LEVEL_WORD_PATTERN.search(scope):
-                    shared = _shared_level_word(lowered, sentence_left, start)
-                    if shared is not None:
-                        level = shared
-                if _level_rank(level) > best_rank:
-                    best_rank = _level_rank(level)
-                    best_level = level
-                    best_alias_hits = hits
+        for index, (start, end, _canonical, _span_alias) in skill_spans:
+            sentence_left, sentence_right = _sentence_bounds(masked, start, end)
+            scope_left, scope_right = _scope_bounds(spans, index, sentence_left, sentence_right)
+            scope = lowered[scope_left:scope_right]
+            years = _years_for_scope(scope, start - scope_left)
+            level = _level_for(scope, total_hits, years)
+            if years is None and not _LEVEL_WORD_PATTERN.search(scope):
+                shared = _shared_level_word(lowered, sentence_left, start)
+                if shared is not None:
+                    level = shared
+            if _level_rank(level) > best_rank:
+                best_rank = _level_rank(level)
+                best_level = level
         scores[skill.name] = SkillScore(
             name=skill.name,
             category=skill.category,
             level=best_level,
-            evidence=f"mentioned {best_alias_hits}x",
+            evidence=f"mentioned {total_hits}x",
         )
     return scores
 
@@ -405,12 +426,6 @@ def _rule_based_assessment(input_text: str, target_role: str | None) -> Assessme
         recommended_roles=list(profile.related_titles) or [profile.title],
         readiness_score=readiness,
     )
-
-
-def _alias_pairs() -> list[tuple[str, str]]:
-    return [
-        (skill.name, alias.lower()) for skill in SKILLS for alias in (skill.name, *skill.aliases)
-    ]
 
 
 def _level_rank(level: str) -> int:
@@ -895,7 +910,8 @@ def _bullets_from(text: str) -> str:
             "made",
             "responsible",
         }:
-            line = f"Drove {line.split(' ', 1)[1]}" if " " in line else "Drove initiative"
+            parts = line.split(None, 1)
+            line = f"Drove {parts[1]}" if len(parts) > 1 else "Drove initiative"
         if not line.endswith((".", "!", "?")):
             line = f"{line}."
         polished.append(line)
@@ -916,9 +932,13 @@ _UNTRUSTED_DATA_NOTE = (
 )
 
 
+_USER_DATA_TAG = re.compile(r"<(/?\s*user_data)\b", re.IGNORECASE)
+
+
 def _wrap_user_data(label: str, text: str) -> str:
     """Fence untrusted user text as data for the prompt."""
-    return f"<user_data label={label!r}>\n{text}\n</user_data>"
+    sanitized = _USER_DATA_TAG.sub(r"&lt;\1", text)
+    return f"<user_data label={label!r}>\n{sanitized}\n</user_data>"
 
 
 def _rule_based_market(role: str | None) -> MarketInsights:
@@ -976,7 +996,7 @@ class SkillEngine:
             "'Python', 'SQL', 'React'). " + _UNTRUSTED_DATA_NOTE
         )
         user = (
-            f"Target role: {target_role or 'unspecified'}\n\n"
+            f"{_wrap_user_data('target-role', target_role or 'unspecified')}\n\n"
             f"{_wrap_user_data('narrative', input_text)}"
         )
         outcome = await self._complete(system, user, AssessmentResult)
@@ -1004,7 +1024,10 @@ class SkillEngine:
             f"Detected skills: {', '.join(s.name for s in result.skills)}\n"
             f"Gaps: {', '.join(result.gaps) or 'none'}"
         )
-        user = f"Target role: {role}\n{_wrap_user_data('assessment', assessment_facts)}"
+        user = (
+            f"{_wrap_user_data('target-role', role)}\n\n"
+            f"{_wrap_user_data('assessment', assessment_facts)}"
+        )
         outcome = await self._complete(system, user, LearningPathContent)
         if isinstance(outcome, LearningPathContent):
             return self._outcome(outcome)

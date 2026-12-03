@@ -51,7 +51,6 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "PragatiShala API"
-    app_version: str = "0.1.0"
     # Debug posture (default off): enables the verbose /healthz diagnostics
     # and the unauthenticated /api/docs + /api/openapi.json surfaces (AR-027).
     debug: bool = False
@@ -154,6 +153,22 @@ class Settings(BaseSettings):
         """Allow a comma-separated string (common for env vars)."""
         if isinstance(value, str):
             return [origin.strip() for origin in value.split(",") if origin.strip()]
+        return value
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _reject_wildcard_cors(cls, value: list[str]) -> list[str]:
+        if "*" in value:
+            msg = "cors_origins cannot contain '*' when credentials are enabled"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("ai_timeout_seconds", "sse_keepalive_seconds")
+    @classmethod
+    def _positive_seconds(cls, value: float) -> float:
+        if value <= 0:
+            msg = "timeout/keepalive seconds must be positive"
+            raise ValueError(msg)
         return value
 
     @field_validator("access_token_expire_minutes", "refresh_token_expire_minutes")

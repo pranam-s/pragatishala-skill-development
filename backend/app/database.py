@@ -1,10 +1,14 @@
 """Async database engine and session management."""
 
+import asyncio
+import contextlib
+import sqlite3
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from typing import Any
 
 import sqlalchemy
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -53,6 +57,31 @@ _SCHEMA_UPGRADES_TABLE = text(
 
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
+_init_lock = asyncio.Lock()
+
+
+def _configure_sqlite_connection(dbapi_connection: Any, _connection_record: Any) -> None:
+    """Apply durability and integrity PRAGMAs on every SQLite connection."""
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA busy_timeout=5000")
+    cursor.execute("PRAGMA foreign_keys=ON")
+    with contextlib.suppress(sqlite3.OperationalError):
+        cursor.execute("PRAGMA journal_mode=WAL")
+    cursor.close()
+
+
+def _build_engine(database_url: str) -> AsyncEngine:
+    """Create a configured AsyncEngine for SQLite or pooled server DBs."""
+    if database_url.startswith("sqlite"):
+        engine = create_async_engine(database_url, echo=False, connect_args={"timeout": 30})
+        event.listen(engine.sync_engine, "connect", _configure_sqlite_connection)
+        return engine
+    return create_async_engine(
+        database_url,
+        echo=False,
+        pool_pre_ping=True,
+        pool_recycle=1800,
+    )
 
 
 def get_engine() -> AsyncEngine:
@@ -60,7 +89,7 @@ def get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
         settings = get_settings()
-        _engine = create_async_engine(settings.database_url, echo=False)
+        _engine = _build_engine(settings.database_url)
     return _engine
 
 
@@ -114,12 +143,15 @@ async def init_db() -> None:
     Dev/MVP strategy: ``create_all`` on startup (see docs/adr/0003) plus
     idempotent, versioned column upgrades for tables created by older
     versions (ADR 0008) - ``create_all`` never alters existing tables.
-    Idempotent and safe for SQLite and MySQL alike.
+    Idempotent and safe for concurrent SQLite and MySQL startups alike.
     """
-    engine = get_engine()
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        await conn.run_sync(_apply_schema_upgrades)
+    async with _init_lock:
+        engine = get_engine()
+        async with engine.begin() as conn:
+            if engine.dialect.name == "sqlite":
+                await conn.exec_driver_sql("BEGIN IMMEDIATE")
+            await conn.run_sync(Base.metadata.create_all)
+            await conn.run_sync(_apply_schema_upgrades)
 
 
 async def dispose_engine() -> None:
