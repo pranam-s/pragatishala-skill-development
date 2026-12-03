@@ -8,8 +8,11 @@ Run locally with::
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import __version__
 from app.ai.engine import SkillEngine
@@ -27,14 +30,51 @@ from app.routers import assessments, auth, events, health, learning_paths, marke
 API_PREFIX = "/api/v1"
 
 
+_SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "strict-origin-when-cross-origin"),
+)
+
+
+class SecurityHeadersMiddleware:
+    """Attach baseline defensive HTTP security headers without buffering streams."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path: str = scope.get("path", "")
+        is_auth_route = path.startswith(f"{API_PREFIX}/auth/")
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in _SECURITY_HEADERS:
+                    headers[name] = value
+                if is_auth_route:
+                    headers["Cache-Control"] = "no-store"
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Start up: configure the AI engine and create tables; dispose on shutdown."""
     settings = get_settings()
-    app.state.skill_engine = SkillEngine(build_provider(settings))
+    http_client = httpx.AsyncClient(timeout=settings.ai_timeout_seconds)
+    app.state.http_client = http_client
+    app.state.skill_engine = SkillEngine(build_provider(settings, client=http_client))
     await init_db()
-    yield
-    await dispose_engine()
+    try:
+        yield
+    finally:
+        await http_client.aclose()
+        await dispose_engine()
 
 
 def _rate_limits() -> dict[str, int]:
@@ -74,6 +114,7 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(SecurityHeadersMiddleware)
 
     app.include_router(health.router)
     for module in (auth, users, assessments, learning_paths, resumes, market, events):

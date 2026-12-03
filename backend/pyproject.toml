@@ -19,6 +19,9 @@ dependencies = [
     "uvicorn[standard]>=0.52.4",
 ]
 
+[project.optional-dependencies]
+mysql = ["aiomysql>=0.2.0"]
+
 [dependency-groups]
 dev = [
     "hypothesis>=6.168.0",
@@ -41,10 +44,11 @@ argon2-cffi = "argon2"
 [tool.deptry.per_rule_ignores]
 # DEP002 (declared, never imported directly):
 #   aiosqlite        SQLAlchemy driver, selected via the DATABASE_URL scheme
+#   aiomysql         Optional MySQL async driver, selected via DATABASE_URL
 #   email-validator  pydantic[email] extra, used at validation time
 #   python-multipart imported lazily by Starlette for form bodies
 #   uvicorn          the server process itself
-DEP002 = ["aiosqlite", "email-validator", "python-multipart", "uvicorn"]
+DEP002 = ["aiomysql", "aiosqlite", "email-validator", "python-multipart", "uvicorn"]
 
 [build-system]
 requires = ["uv_build>=0.13.12,<0.14.0"]

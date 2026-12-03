@@ -10,7 +10,7 @@ or ``PRAGATISHALA_ANTHROPIC_API_KEY``) — never from code.
 
 import json
 import logging
-from typing import Any, Literal, Protocol, cast
+from typing import Any, Literal, Protocol
 
 import httpx
 from pydantic import BaseModel, SecretStr, ValidationError
@@ -58,8 +58,41 @@ def _extract_json_object(text: str) -> dict[str, Any]:
     except json.JSONDecodeError as exc:
         msg = "response contained malformed JSON"
         raise AIError(msg) from exc
-    # A successful parse of a {...} substring is always a dict.
-    return cast(dict[str, Any], parsed)
+    if not isinstance(parsed, dict):
+        msg = "response did not contain a JSON object"
+        raise AIError(msg)
+    return parsed
+
+
+async def _post_json(
+    *,
+    client: httpx.AsyncClient | None,
+    url: str,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    request_timeout: float,
+    provider_name: str,
+) -> dict[str, Any]:
+    """Send a JSON POST request and decode the JSON object body."""
+    try:
+        if client is not None:
+            response = await client.post(
+                url, headers=headers, json=payload, timeout=request_timeout
+            )
+            response.raise_for_status()
+            body = response.json()
+        else:
+            async with httpx.AsyncClient(timeout=request_timeout) as ephemeral:
+                response = await ephemeral.post(url, headers=headers, json=payload)
+                response.raise_for_status()
+                body = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        msg = f"{provider_name} request failed: {exc}"
+        raise AIError(msg) from exc
+    if not isinstance(body, dict):
+        msg = f"{provider_name} returned an unexpected body"
+        raise AIError(msg)
+    return body
 
 
 class OpenAICompatibleProvider:
@@ -73,12 +106,14 @@ class OpenAICompatibleProvider:
         base_url: str,
         model: str,
         timeout: float,
+        client: httpx.AsyncClient | None = None,
     ) -> None:
         self.name = name
         self.model = model
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
+        self._client = client
 
     async def complete_json(self, system: str, user: str, schema: type[BaseModel]) -> BaseModel:
         url = f"{self._base_url}/chat/completions"
@@ -92,20 +127,23 @@ class OpenAICompatibleProvider:
             "response_format": {"type": "json_object"},
             "temperature": 0.2,
         }
-        try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                response = await client.post(url, headers=headers, json=payload)
-                response.raise_for_status()
-                body = response.json()
-        except httpx.HTTPError as exc:
-            msg = f"{self.name} request failed: {exc}"
-            raise AIError(msg) from exc
+        body = await _post_json(
+            client=self._client,
+            url=url,
+            headers=headers,
+            payload=payload,
+            request_timeout=self._timeout,
+            provider_name=self.name,
+        )
 
         try:
             content = body["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
             msg = f"{self.name} returned an unexpected body"
             raise AIError(msg) from exc
+        if not isinstance(content, str):
+            msg = f"{self.name} returned an unexpected body"
+            raise AIError(msg)
 
         return _validate(schema, _extract_json_object(content), self.name)
 
@@ -117,13 +155,23 @@ class AnthropicProvider:
     """Provider for the Anthropic Messages API."""
 
     API_VERSION = "2023-06-01"
+    MAX_TOKENS = 4096
 
-    def __init__(self, *, api_key: SecretStr, base_url: str, model: str, timeout: float) -> None:
+    def __init__(
+        self,
+        *,
+        api_key: SecretStr,
+        base_url: str,
+        model: str,
+        timeout: float,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
         self.name = "anthropic"
         self.model = model
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
+        self._client = client
 
     async def complete_json(self, system: str, user: str, schema: type[BaseModel]) -> BaseModel:
         url = f"{self._base_url}/v1/messages"
@@ -133,25 +181,28 @@ class AnthropicProvider:
         }
         payload: dict[str, Any] = {
             "model": self.model,
-            "max_tokens": 2000,
+            "max_tokens": self.MAX_TOKENS,
             "system": system,
             "messages": [{"role": "user", "content": user}],
             "temperature": 0.2,
         }
-        try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                response = await client.post(url, headers=headers, json=payload)
-                response.raise_for_status()
-                body = response.json()
-        except httpx.HTTPError as exc:
-            msg = f"{self.name} request failed: {exc}"
-            raise AIError(msg) from exc
+        body = await _post_json(
+            client=self._client,
+            url=url,
+            headers=headers,
+            payload=payload,
+            request_timeout=self._timeout,
+            provider_name=self.name,
+        )
 
         try:
             content = body["content"][0]["text"]
         except (KeyError, IndexError, TypeError) as exc:
             msg = f"{self.name} returned an unexpected body"
             raise AIError(msg) from exc
+        if not isinstance(content, str):
+            msg = f"{self.name} returned an unexpected body"
+            raise AIError(msg)
 
         return _validate(schema, _extract_json_object(content), self.name)
 
@@ -165,7 +216,9 @@ def _validate(schema: type[BaseModel], data: dict[str, Any], provider_name: str)
         raise AIError(msg) from exc
 
 
-def build_provider(settings: Settings) -> LLMProvider | None:
+def build_provider(
+    settings: Settings, *, client: httpx.AsyncClient | None = None
+) -> LLMProvider | None:
     """Pick a provider from the environment, or None for offline mode.
 
     Resolution order for ``ai_provider="auto"``: OpenAI-compatible first, then
@@ -189,6 +242,7 @@ def build_provider(settings: Settings) -> LLMProvider | None:
             base_url=settings.openai_base_url,
             model=settings.openai_model,
             timeout=settings.ai_timeout_seconds,
+            client=client,
         )
 
     if selection == "anthropic":
@@ -200,6 +254,7 @@ def build_provider(settings: Settings) -> LLMProvider | None:
             base_url=settings.anthropic_base_url,
             model=settings.anthropic_model,
             timeout=settings.ai_timeout_seconds,
+            client=client,
         )
 
     # auto
@@ -210,6 +265,7 @@ def build_provider(settings: Settings) -> LLMProvider | None:
             base_url=settings.openai_base_url,
             model=settings.openai_model,
             timeout=settings.ai_timeout_seconds,
+            client=client,
         )
     if anthropic_key is not None:
         return AnthropicProvider(
@@ -217,5 +273,6 @@ def build_provider(settings: Settings) -> LLMProvider | None:
             base_url=settings.anthropic_base_url,
             model=settings.anthropic_model,
             timeout=settings.ai_timeout_seconds,
+            client=client,
         )
     return None

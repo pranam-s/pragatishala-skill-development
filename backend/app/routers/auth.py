@@ -1,37 +1,25 @@
-"""Authentication endpoints: register, login (OAuth2 password flow), refresh."""
+"""Authentication endpoints: register, login (OAuth2 password flow), refresh, logout."""
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordRequestForm
+from fastapi import APIRouter, Body, Depends, HTTPException, Response, status
+from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 
-from app.config import get_settings
-from app.deps import CurrentUser, SessionDep, user_id_from_subject
-from app.models import User
-from app.schemas import RefreshRequest, RegisterRequest, TokenPair, UserRead
-from app.security import (
-    TokenError,
-    create_access_token,
-    create_refresh_token,
-    decode_token,
-)
+from app.deps import CurrentUser, SessionDep
+from app.schemas import LogoutRequest, RefreshRequest, RegisterRequest, TokenPair, UserRead
 from app.services import (
     AlreadyRegisteredError,
     InvalidCredentialsError,
     authenticate_user,
+    issue_token_pair,
+    logout_tokens,
     register_user,
+    rotate_refresh_token,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-
-def _token_pair(user_id: int) -> TokenPair:
-    settings = get_settings()
-    return TokenPair(
-        access_token=create_access_token(str(user_id)),
-        refresh_token=create_refresh_token(str(user_id)),
-        expires_in=settings.access_token_expire_minutes * 60,
-    )
+_oauth2_optional = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 
 
 @router.post("/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
@@ -57,29 +45,34 @@ async def login(
             detail="incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
-    return _token_pair(user.id)
+    return await issue_token_pair(session, user.id)
 
 
 @router.post("/refresh", response_model=TokenPair)
 async def refresh(payload: RefreshRequest, session: SessionDep) -> TokenPair:
-    """Exchange a valid refresh token for a fresh token pair."""
+    """Exchange a valid refresh token for a fresh rotated token pair."""
     try:
-        subject = decode_token(payload.refresh_token, expected_type="refresh")
-    except TokenError as exc:
+        return await rotate_refresh_token(session, payload.refresh_token)
+    except InvalidCredentialsError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="invalid or expired refresh token",
         ) from exc
 
-    # A signed refresh token is not proof the account still exists: resolve
-    # the subject so deleted users cannot mint fresh token pairs.
-    user_id = user_id_from_subject(subject)
-    if user_id is None or await session.get(User, user_id) is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="invalid or expired refresh token",
-        )
-    return _token_pair(user_id)
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(
+    session: SessionDep,
+    payload: Annotated[LogoutRequest | None, Body()] = None,
+    token: Annotated[str | None, Depends(_oauth2_optional)] = None,
+) -> Response:
+    """Revoke the supplied refresh token or all active tokens for the user."""
+    await logout_tokens(
+        session,
+        refresh_token=payload.refresh_token if payload is not None else None,
+        bearer_token=token,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/me", response_model=UserRead)
