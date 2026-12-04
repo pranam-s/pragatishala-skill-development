@@ -1,11 +1,15 @@
 import { Box, Button, Field, Heading, Input, Link, Stack, Text } from "@chakra-ui/react";
 import type { FormEvent } from "react";
 import { useState } from "react";
-import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
+import { Link as RouterLink, useLocation, useNavigate } from "react-router";
 import { useAuth } from "../auth/AuthContext";
 import { resolveSafeRedirect } from "../utils/navigation";
+import { EMAIL_PATTERN } from "../utils/validation";
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+interface AlertState {
+  message: string;
+  nonce: number;
+}
 
 /**
  * Sign-in page. Fully keyboard operable: labelled inputs, client-side required
@@ -19,22 +23,30 @@ export default function LoginPage() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<AlertState | null>(null);
+  const [invalidField, setInvalidField] = useState<"email" | "password" | null>(null);
   const [busy, setBusy] = useState(false);
 
   const from = resolveSafeRedirect((location.state as { from?: unknown } | null)?.from);
 
+  function showError(message: string) {
+    setErrorState((prev) => ({ message, nonce: (prev?.nonce ?? 0) + 1 }));
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError(null);
+    setErrorState(null);
+    setInvalidField(null);
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !EMAIL_PATTERN.test(trimmedEmail)) {
-      setError("Please enter a valid email address.");
+      setInvalidField("email");
+      showError("Please enter a valid email address.");
       return;
     }
     if (!password) {
-      setError("Please enter your password.");
+      setInvalidField("password");
+      showError("Please enter your password.");
       return;
     }
 
@@ -43,7 +55,7 @@ export default function LoginPage() {
       await login(trimmedEmail, password);
       navigate(from, { replace: true });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to sign in.");
+      showError(cause instanceof Error ? cause.message : "Unable to sign in.");
     } finally {
       setBusy(false);
     }
@@ -69,8 +81,9 @@ export default function LoginPage() {
             </Text>
           </Stack>
 
-          {error ? (
+          {errorState ? (
             <Box
+              key={errorState.nonce}
               role="alert"
               bg="#FEF2F2"
               borderWidth="1px"
@@ -79,14 +92,14 @@ export default function LoginPage() {
               p={3}
             >
               <Text color="fg.error" fontWeight="semibold">
-                {error}
+                {errorState.message}
               </Text>
             </Box>
           ) : null}
 
           <form onSubmit={handleSubmit} noValidate>
             <Stack gap={4}>
-              <Field.Root id="login-email" required>
+              <Field.Root id="login-email" required invalid={invalidField === "email"}>
                 <Field.Label>
                   Email address <Field.RequiredIndicator />
                 </Field.Label>
@@ -94,15 +107,19 @@ export default function LoginPage() {
                   type="email"
                   name="email"
                   autoComplete="email"
+                  maxLength={320}
                   bg="bg.panel"
                   borderColor="#6B7280"
                   value={email}
-                  onChange={(event) => setEmail(event.target.value)}
+                  onChange={(event) => {
+                    setEmail(event.target.value);
+                    if (invalidField === "email") setInvalidField(null);
+                  }}
                   disabled={busy}
                 />
               </Field.Root>
 
-              <Field.Root id="login-password" required>
+              <Field.Root id="login-password" required invalid={invalidField === "password"}>
                 <Field.Label>
                   Password <Field.RequiredIndicator />
                 </Field.Label>
@@ -110,20 +127,24 @@ export default function LoginPage() {
                   type="password"
                   name="password"
                   autoComplete="current-password"
+                  maxLength={128}
                   bg="bg.panel"
                   borderColor="#6B7280"
                   value={password}
-                  onChange={(event) => setPassword(event.target.value)}
+                  onChange={(event) => {
+                    setPassword(event.target.value);
+                    if (invalidField === "password") setInvalidField(null);
+                  }}
                   disabled={busy}
                 />
               </Field.Root>
 
               <Button
                 type="submit"
-                bg="#B8421B"
-                color="#FFFFFF"
-                _hover={{ bg: "#9A3412" }}
-                _active={{ bg: "#7C2D12" }}
+                bg="brand.solid"
+                color="brand.contrast"
+                _hover={{ bg: "brand.fg" }}
+                _active={{ bg: "brand.700" }}
                 size="lg"
                 loading={busy}
                 loadingText="Signing in…"
@@ -136,7 +157,7 @@ export default function LoginPage() {
 
           <Text fontSize="sm">
             New here?{" "}
-            <Link asChild color="#9A3412" fontWeight="semibold" textDecoration="underline">
+            <Link asChild color="brand.fg" fontWeight="semibold" textDecoration="underline">
               <RouterLink to="/register" state={location.state}>
                 Create an account
               </RouterLink>

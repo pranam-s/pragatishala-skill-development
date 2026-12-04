@@ -20,6 +20,11 @@ import { useAuth } from "../auth/AuthContext";
 import { formatDateTimeLabel, withStableKeys } from "../utils/format";
 import EngineBadge from "./EngineBadge";
 
+interface AlertState {
+  message: string;
+  nonce: number;
+}
+
 /**
  * Market insights page: inspect demand level, INR salary range, growth
  * outlook, top/trending skills, employers, certifications, and advice for a role.
@@ -29,9 +34,14 @@ export default function MarketInsightsPage() {
   const [role, setRole] = useState(user?.target_role ?? "");
   const [roleTouched, setRoleTouched] = useState(false);
   const [data, setData] = useState<MarketInsightsRead | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<AlertState | null>(null);
+  const [roleInvalid, setRoleInvalid] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [activeAction, setActiveAction] = useState<"fetch" | "refresh" | null>(null);
+
+  const fetching = activeAction === "fetch";
+  const refreshing = activeAction === "refresh";
+  const busy = activeAction !== null;
 
   useEffect(() => {
     if (!roleTouched && user?.target_role) {
@@ -39,15 +49,21 @@ export default function MarketInsightsPage() {
     }
   }, [user, roleTouched]);
 
+  function showError(message: string) {
+    setErrorState((prev) => ({ message, nonce: (prev?.nonce ?? 0) + 1 }));
+  }
+
   async function fetchInsights(refresh: boolean) {
-    setError(null);
+    setErrorState(null);
+    setRoleInvalid(false);
     const trimmed = role.trim();
     if (trimmed.length < 2) {
-      setError("Please enter a role name of at least 2 characters.");
+      setRoleInvalid(true);
+      showError("Please enter a role name of at least 2 characters.");
       return;
     }
 
-    setBusy(true);
+    setActiveAction(refresh ? "refresh" : "fetch");
     setStatusMessage(
       refresh ? `Refreshing market analysis for ${trimmed}…` : `Loading insights for ${trimmed}…`,
     );
@@ -59,16 +75,16 @@ export default function MarketInsightsPage() {
       );
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 429) {
-        setError(
+        showError(
           cause.message ||
             "Rate limit or hourly refresh budget reached. Please wait a moment and try again.",
         );
       } else {
-        setError(cause instanceof Error ? cause.message : "Unable to load market insights.");
+        showError(cause instanceof Error ? cause.message : "Unable to load market insights.");
       }
       setStatusMessage("");
     } finally {
-      setBusy(false);
+      setActiveAction(null);
     }
   }
 
@@ -105,8 +121,9 @@ export default function MarketInsightsPage() {
               Explore role demand
             </Heading>
 
-            {error ? (
+            {errorState ? (
               <Box
+                key={errorState.nonce}
                 role="alert"
                 bg="#FEF2F2"
                 borderWidth="1px"
@@ -115,7 +132,7 @@ export default function MarketInsightsPage() {
                 p={3}
               >
                 <Text color="fg.error" fontWeight="semibold">
-                  {error}
+                  {errorState.message}
                 </Text>
               </Box>
             ) : null}
@@ -123,13 +140,19 @@ export default function MarketInsightsPage() {
             <Box role="search">
               <form onSubmit={handleSubmit} noValidate>
                 <Flex gap={4} wrap="wrap" align="flex-end">
-                  <Field.Root id="market-role" required maxW={{ base: "full", md: "sm" }}>
+                  <Field.Root
+                    id="market-role"
+                    required
+                    invalid={roleInvalid}
+                    maxW={{ base: "full", md: "sm" }}
+                  >
                     <Field.Label>
                       Target role <Field.RequiredIndicator />
                     </Field.Label>
                     <Input
                       type="text"
                       name="role"
+                      maxLength={120}
                       placeholder="e.g. Data Analyst, Backend Developer"
                       bg="bg.panel"
                       borderColor="#6B7280"
@@ -137,6 +160,7 @@ export default function MarketInsightsPage() {
                       onChange={(event) => {
                         setRoleTouched(true);
                         setRole(event.target.value);
+                        if (roleInvalid) setRoleInvalid(false);
                       }}
                       disabled={busy}
                     />
@@ -144,12 +168,13 @@ export default function MarketInsightsPage() {
 
                   <Button
                     type="submit"
-                    bg="#B8421B"
-                    color="#FFFFFF"
-                    _hover={{ bg: "#9A3412" }}
-                    _active={{ bg: "#7C2D12" }}
-                    loading={busy}
+                    bg="brand.solid"
+                    color="brand.contrast"
+                    _hover={{ bg: "brand.fg" }}
+                    _active={{ bg: "brand.700" }}
+                    loading={fetching}
                     loadingText="Loading…"
+                    disabled={refreshing}
                   >
                     Get insights
                   </Button>
@@ -161,7 +186,9 @@ export default function MarketInsightsPage() {
                     color="fg"
                     bg="bg.panel"
                     _hover={{ bg: "bg.subtle" }}
-                    disabled={busy}
+                    loading={refreshing}
+                    loadingText="Refreshing…"
+                    disabled={fetching}
                     onClick={() => void fetchInsights(true)}
                   >
                     Refresh analysis
@@ -186,10 +213,10 @@ export default function MarketInsightsPage() {
             boxShadow="xs"
             aria-labelledby="market-role-heading"
           >
-            <Stack gap={6}>
+            <Stack gap={6} minW={0}>
               <Flex justify="space-between" align="center" wrap="wrap" gap={3}>
-                <Stack gap={1}>
-                  <Heading as="h2" id="market-role-heading" size="xl">
+                <Stack gap={1} minW={0}>
+                  <Heading as="h2" id="market-role-heading" size="xl" overflowWrap="anywhere">
                     {data.insights.role}
                   </Heading>
                   {refreshedLabel ? (
@@ -207,8 +234,8 @@ export default function MarketInsightsPage() {
                     fontSize="xs"
                     fontWeight="bold"
                     textTransform="none"
-                    bg="#0F5E59"
-                    color="#FFFFFF"
+                    bg="forest.solid"
+                    color="forest.contrast"
                   >
                     Demand: {data.insights.demand_level}
                   </Badge>
@@ -237,11 +264,18 @@ export default function MarketInsightsPage() {
                   borderColor="border.subtle"
                   borderRadius="lg"
                   p={4}
+                  minW={0}
                 >
                   <Text fontSize="xs" fontWeight="bold" color="fg.muted" textTransform="uppercase">
                     Median salary range (INR)
                   </Text>
-                  <Text fontFamily="mono" fontSize="xl" fontWeight="bold" mt={1}>
+                  <Text
+                    fontFamily="mono"
+                    fontSize="xl"
+                    fontWeight="bold"
+                    mt={1}
+                    overflowWrap="anywhere"
+                  >
                     {data.insights.median_salary_range_inr}
                   </Text>
                 </Box>
@@ -252,78 +286,117 @@ export default function MarketInsightsPage() {
                   borderColor="border.subtle"
                   borderRadius="lg"
                   p={4}
+                  minW={0}
                 >
                   <Text fontSize="xs" fontWeight="bold" color="fg.muted" textTransform="uppercase">
                     Growth outlook
                   </Text>
-                  <Text mt={1}>{data.insights.growth_outlook}</Text>
+                  <Text mt={1} overflowWrap="anywhere">
+                    {data.insights.growth_outlook}
+                  </Text>
                 </Box>
               </SimpleGrid>
 
               <SimpleGrid columns={{ base: 1, md: 2 }} gap={6}>
-                <Stack gap={2}>
+                <Stack gap={2} minW={0}>
                   <Heading as="h3" size="md">
                     Top skills
                   </Heading>
-                  <List.Root gap={1} pl={4}>
-                    {withStableKeys(data.insights.top_skills, (s) => s).map(
-                      ({ key, item: skill }) => (
-                        <List.Item key={key}>{skill}</List.Item>
-                      ),
-                    )}
-                  </List.Root>
+                  {data.insights.top_skills.length ? (
+                    <List.Root gap={1} pl={4}>
+                      {withStableKeys(data.insights.top_skills, (s) => s).map(
+                        ({ key, item: skill }) => (
+                          <List.Item key={key} minW={0} overflowWrap="anywhere">
+                            {skill}
+                          </List.Item>
+                        ),
+                      )}
+                    </List.Root>
+                  ) : (
+                    <Text fontSize="sm" color="fg.muted">
+                      None listed.
+                    </Text>
+                  )}
                 </Stack>
 
-                <Stack gap={2}>
+                <Stack gap={2} minW={0}>
                   <Heading as="h3" size="md">
                     Trending skills
                   </Heading>
-                  <List.Root gap={1} pl={4}>
-                    {withStableKeys(data.insights.trending_skills, (s) => s).map(
-                      ({ key, item: skill }) => (
-                        <List.Item key={key}>{skill}</List.Item>
-                      ),
-                    )}
-                  </List.Root>
+                  {data.insights.trending_skills.length ? (
+                    <List.Root gap={1} pl={4}>
+                      {withStableKeys(data.insights.trending_skills, (s) => s).map(
+                        ({ key, item: skill }) => (
+                          <List.Item key={key} minW={0} overflowWrap="anywhere">
+                            {skill}
+                          </List.Item>
+                        ),
+                      )}
+                    </List.Root>
+                  ) : (
+                    <Text fontSize="sm" color="fg.muted">
+                      None listed.
+                    </Text>
+                  )}
                 </Stack>
 
-                <Stack gap={2}>
+                <Stack gap={2} minW={0}>
                   <Heading as="h3" size="md">
                     Typical employers
                   </Heading>
-                  <List.Root gap={1} pl={4}>
-                    {withStableKeys(data.insights.typical_employers, (e) => e).map(
-                      ({ key, item: employer }) => (
-                        <List.Item key={key}>{employer}</List.Item>
-                      ),
-                    )}
-                  </List.Root>
+                  {data.insights.typical_employers.length ? (
+                    <List.Root gap={1} pl={4}>
+                      {withStableKeys(data.insights.typical_employers, (e) => e).map(
+                        ({ key, item: employer }) => (
+                          <List.Item key={key} minW={0} overflowWrap="anywhere">
+                            {employer}
+                          </List.Item>
+                        ),
+                      )}
+                    </List.Root>
+                  ) : (
+                    <Text fontSize="sm" color="fg.muted">
+                      None listed.
+                    </Text>
+                  )}
                 </Stack>
 
-                <Stack gap={2}>
+                <Stack gap={2} minW={0}>
                   <Heading as="h3" size="md">
                     Recommended certifications
                   </Heading>
-                  <List.Root gap={1} pl={4}>
-                    {withStableKeys(data.insights.recommended_certifications, (c) => c).map(
-                      ({ key, item: cert }) => (
-                        <List.Item key={key}>{cert}</List.Item>
-                      ),
-                    )}
-                  </List.Root>
+                  {data.insights.recommended_certifications.length ? (
+                    <List.Root gap={1} pl={4}>
+                      {withStableKeys(data.insights.recommended_certifications, (c) => c).map(
+                        ({ key, item: cert }) => (
+                          <List.Item key={key} minW={0} overflowWrap="anywhere">
+                            {cert}
+                          </List.Item>
+                        ),
+                      )}
+                    </List.Root>
+                  ) : (
+                    <Text fontSize="sm" color="fg.muted">
+                      None listed.
+                    </Text>
+                  )}
                 </Stack>
               </SimpleGrid>
 
-              <Stack gap={2} pt={2} borderTopWidth="1px" borderColor="border.subtle">
-                <Heading as="h3" size="md">
-                  Practical advice
-                </Heading>
-                <List.Root gap={1} pl={4}>
-                  {withStableKeys(data.insights.advice, (a) => a).map(({ key, item: tip }) => (
-                    <List.Item key={key}>{tip}</List.Item>
-                  ))}
-                </List.Root>
-              </Stack>
+              {data.insights.advice.length ? (
+                <Stack gap={2} pt={2} borderTopWidth="1px" borderColor="border.subtle" minW={0}>
+                  <Heading as="h3" size="md">
+                    Practical advice
+                  </Heading>
+                  <List.Root gap={1} pl={4}>
+                    {withStableKeys(data.insights.advice, (a) => a).map(({ key, item: tip }) => (
+                      <List.Item key={key} minW={0} overflowWrap="anywhere">
+                        {tip}
+                      </List.Item>
+                    ))}
+                  </List.Root>
+                </Stack>
+              ) : null}
             </Stack>
           </Box>
         ) : null}

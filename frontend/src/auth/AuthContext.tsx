@@ -16,6 +16,7 @@ import {
   clearTokens,
   getAccessToken,
   getRefreshToken,
+  onAuthCleared,
   setTokens,
 } from "../api/client";
 import type { User } from "../api/types";
@@ -37,6 +38,12 @@ const AuthContext = createContext<AuthState | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [initializing, setInitializing] = useState(true);
+
+  useEffect(() => {
+    return onAuthCleared(() => {
+      setUser(null);
+    });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;

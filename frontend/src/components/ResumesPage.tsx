@@ -21,6 +21,11 @@ import { useAuth } from "../auth/AuthContext";
 import { formatDateLabel, formatDateTimeLabel, withStableKeys } from "../utils/format";
 import EngineBadge from "./EngineBadge";
 
+interface AlertState {
+  message: string;
+  nonce: number;
+}
+
 function parseCommaList(raw: string): string[] {
   return raw
     .split(",")
@@ -30,7 +35,7 @@ function parseCommaList(raw: string): string[] {
 
 function renderEntryFields(entry: Record<string, string>) {
   return Object.entries(entry).map(([key, value]) => (
-    <Text key={key} fontSize="sm" whiteSpace="pre-line">
+    <Text key={key} fontSize="sm" whiteSpace="pre-line" overflowWrap="anywhere">
       <strong>{key}:</strong> {value}
     </Text>
   ));
@@ -54,7 +59,8 @@ export default function ResumesPage() {
   const [resumes, setResumes] = useState<Resume[]>([]);
   const [selected, setSelected] = useState<Resume | null>(null);
   const [loadingList, setLoadingList] = useState(false);
-  const [generateError, setGenerateError] = useState<string | null>(null);
+  const [generateErrorState, setGenerateErrorState] = useState<AlertState | null>(null);
+  const [generateRoleInvalid, setGenerateRoleInvalid] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [generating, setGenerating] = useState(false);
 
@@ -62,8 +68,9 @@ export default function ResumesPage() {
   const [editHeadline, setEditHeadline] = useState("");
   const [editSummary, setEditSummary] = useState("");
   const [editSkills, setEditSkills] = useState("");
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [saveErrorState, setSaveErrorState] = useState<AlertState | null>(null);
+  const [invalidEditField, setInvalidEditField] = useState<"title" | "headline" | null>(null);
+  const [editStatus, setEditStatus] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -96,8 +103,9 @@ export default function ResumesPage() {
 
   function selectResume(resume: Resume) {
     setSelected(resume);
-    setSaveError(null);
-    setSavedNotice(false);
+    setSaveErrorState(null);
+    setInvalidEditField(null);
+    setEditStatus("");
   }
 
   useEffect(() => {
@@ -110,11 +118,16 @@ export default function ResumesPage() {
 
   async function handleGenerate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setGenerateError(null);
+    setGenerateErrorState(null);
+    setGenerateRoleInvalid(false);
 
     const role = targetRole.trim();
     if (!role) {
-      setGenerateError("Please enter a target role for this resume.");
+      setGenerateRoleInvalid(true);
+      setGenerateErrorState((prev) => ({
+        message: "Please enter a target role for this resume.",
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
       return;
     }
 
@@ -133,7 +146,8 @@ export default function ResumesPage() {
       selectResume(drafted);
       setStatusMessage(`Resume #${drafted.id} (${drafted.title}) drafted.`);
     } catch (cause) {
-      setGenerateError(cause instanceof Error ? cause.message : "Unable to draft resume.");
+      const message = cause instanceof Error ? cause.message : "Unable to draft resume.";
+      setGenerateErrorState((prev) => ({ message, nonce: (prev?.nonce ?? 0) + 1 }));
       setStatusMessage("");
     } finally {
       setGenerating(false);
@@ -143,12 +157,27 @@ export default function ResumesPage() {
   async function handleSaveEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected) return;
-    setSaveError(null);
-    setSavedNotice(false);
+    setSaveErrorState(null);
+    setInvalidEditField(null);
+    setEditStatus("");
+
+    const trimmedTitle = editTitle.trim();
+    if (!trimmedTitle) {
+      setInvalidEditField("title");
+      setSaveErrorState((prev) => ({
+        message: "Resume title cannot be empty.",
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+      return;
+    }
 
     const trimmedHeadline = editHeadline.trim();
     if (!trimmedHeadline) {
-      setSaveError("Headline cannot be empty.");
+      setInvalidEditField("headline");
+      setSaveErrorState((prev) => ({
+        message: "Headline cannot be empty.",
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
       return;
     }
 
@@ -171,15 +200,16 @@ export default function ResumesPage() {
     setSaving(true);
     try {
       const updated = await api.updateResume(selected.id, {
-        title: editTitle.trim() || selected.title,
+        title: trimmedTitle,
         content: updatedContent,
       });
       setResumes((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
       setSelected(updated);
-      setSavedNotice(true);
-      setStatusMessage(`Resume #${updated.id} saved.`);
+      setEditStatus("Resume saved.");
     } catch (cause) {
-      setSaveError(cause instanceof Error ? cause.message : "Unable to save resume changes.");
+      setEditStatus("");
+      const message = cause instanceof Error ? cause.message : "Unable to save resume changes.";
+      setSaveErrorState((prev) => ({ message, nonce: (prev?.nonce ?? 0) + 1 }));
     } finally {
       setSaving(false);
     }
@@ -211,8 +241,9 @@ export default function ResumesPage() {
               Draft a new resume
             </Heading>
 
-            {generateError ? (
+            {generateErrorState ? (
               <Box
+                key={generateErrorState.nonce}
                 role="alert"
                 bg="#FEF2F2"
                 borderWidth="1px"
@@ -221,7 +252,7 @@ export default function ResumesPage() {
                 p={3}
               >
                 <Text color="fg.error" fontWeight="semibold">
-                  {generateError}
+                  {generateErrorState.message}
                 </Text>
               </Box>
             ) : null}
@@ -234,6 +265,7 @@ export default function ResumesPage() {
                     <Input
                       type="text"
                       name="title"
+                      maxLength={200}
                       bg="bg.panel"
                       borderColor="#6B7280"
                       value={title}
@@ -242,13 +274,14 @@ export default function ResumesPage() {
                     />
                   </Field.Root>
 
-                  <Field.Root id="resume-target-role" required>
+                  <Field.Root id="resume-target-role" required invalid={generateRoleInvalid}>
                     <Field.Label>
                       Target role <Field.RequiredIndicator />
                     </Field.Label>
                     <Input
                       type="text"
                       name="target-role"
+                      maxLength={120}
                       placeholder="e.g. Backend Developer"
                       bg="bg.panel"
                       borderColor="#6B7280"
@@ -256,6 +289,7 @@ export default function ResumesPage() {
                       onChange={(event) => {
                         setTargetRoleTouched(true);
                         setTargetRole(event.target.value);
+                        if (generateRoleInvalid) setGenerateRoleInvalid(false);
                       }}
                       disabled={generating}
                     />
@@ -267,6 +301,7 @@ export default function ResumesPage() {
                   <Input
                     type="text"
                     name="skills"
+                    maxLength={2500}
                     placeholder="e.g. Python, FastAPI, SQL, Docker"
                     bg="bg.panel"
                     borderColor="#6B7280"
@@ -281,6 +316,7 @@ export default function ResumesPage() {
                   <Textarea
                     name="experience"
                     rows={3}
+                    maxLength={8000}
                     placeholder="Worked on REST APIs and automated reporting scripts..."
                     bg="bg.panel"
                     borderColor="#6B7280"
@@ -296,6 +332,7 @@ export default function ResumesPage() {
                     <Textarea
                       name="education"
                       rows={3}
+                      maxLength={2000}
                       placeholder="B.Tech Computer Science, 2025"
                       bg="bg.panel"
                       borderColor="#6B7280"
@@ -310,6 +347,7 @@ export default function ResumesPage() {
                     <Textarea
                       name="projects"
                       rows={3}
+                      maxLength={4000}
                       placeholder="Built an inventory dashboard in Python and React"
                       bg="bg.panel"
                       borderColor="#6B7280"
@@ -323,10 +361,10 @@ export default function ResumesPage() {
                 <div>
                   <Button
                     type="submit"
-                    bg="#B8421B"
-                    color="#FFFFFF"
-                    _hover={{ bg: "#9A3412" }}
-                    _active={{ bg: "#7C2D12" }}
+                    bg="brand.solid"
+                    color="brand.contrast"
+                    _hover={{ bg: "brand.fg" }}
+                    _active={{ bg: "brand.700" }}
                     size="lg"
                     loading={generating}
                     loadingText="Drafting…"
@@ -376,12 +414,15 @@ export default function ResumesPage() {
                         py={1.5}
                         textAlign="left"
                         maxW="full"
+                        minW={0}
+                        overflowWrap="anywhere"
                         variant={isSelected ? "solid" : "outline"}
-                        bg={isSelected ? "#0F5E59" : "bg.panel"}
-                        color={isSelected ? "#FFFFFF" : "fg"}
-                        borderColor={isSelected ? "#0F5E59" : "#6B7280"}
-                        _hover={isSelected ? { bg: "#0C4C48" } : { bg: "bg.subtle" }}
+                        bg={isSelected ? "forest.solid" : "bg.panel"}
+                        color={isSelected ? "forest.contrast" : "fg"}
+                        borderColor={isSelected ? "forest.solid" : "#6B7280"}
+                        _hover={isSelected ? { bg: "forest.fg" } : { bg: "bg.subtle" }}
                         aria-pressed={isSelected}
+                        disabled={saving}
                         onClick={() => selectResume(item)}
                       >
                         {item.title}
@@ -404,16 +445,17 @@ export default function ResumesPage() {
             borderRadius="xl"
             p={{ base: 5, md: 7 }}
             boxShadow="xs"
+            aria-labelledby="selected-resume-heading"
           >
-            <Stack gap={6}>
+            <Stack gap={6} minW={0}>
               <Flex justify="space-between" align="center" wrap="wrap" gap={3}>
-                <Stack gap={1}>
-                  <Heading as="h2" size="xl">
+                <Stack gap={1} minW={0}>
+                  <Heading as="h2" id="selected-resume-heading" size="xl" overflowWrap="anywhere">
                     {selected.title}
                   </Heading>
                   <Flex gap={4} wrap="wrap" fontSize="sm" color="fg.muted">
                     {selected.target_role ? (
-                      <Text>
+                      <Text overflowWrap="anywhere">
                         Role: <strong>{selected.target_role}</strong>
                       </Text>
                     ) : null}
@@ -429,20 +471,20 @@ export default function ResumesPage() {
               </Flex>
 
               {selected.content ? (
-                <Stack gap={5}>
-                  <Stack gap={1.5}>
-                    <Text fontWeight="semibold" fontSize="lg" color="fg">
+                <Stack gap={5} minW={0}>
+                  <Stack gap={1.5} minW={0}>
+                    <Text fontWeight="semibold" fontSize="lg" color="fg" overflowWrap="anywhere">
                       {selected.content.headline}
                     </Text>
                     {selected.content.professional_summary ? (
-                      <Text color="fg.muted" whiteSpace="pre-line">
+                      <Text color="fg.muted" whiteSpace="pre-line" overflowWrap="anywhere">
                         {selected.content.professional_summary}
                       </Text>
                     ) : null}
                   </Stack>
 
                   {selected.content.skills.length ? (
-                    <Stack gap={2}>
+                    <Stack gap={2} minW={0}>
                       <Heading as="h3" size="md">
                         Skills snapshot
                       </Heading>
@@ -458,6 +500,9 @@ export default function ResumesPage() {
                               px={2.5}
                               py={1}
                               textTransform="none"
+                              maxW="full"
+                              whiteSpace="normal"
+                              overflowWrap="anywhere"
                             >
                               {skill}
                             </Badge>
@@ -468,15 +513,17 @@ export default function ResumesPage() {
                   ) : null}
 
                   {selected.content.experience.length ? (
-                    <Stack gap={2}>
+                    <Stack gap={2} minW={0}>
                       <Heading as="h3" size="md">
                         Experience
                       </Heading>
                       <List.Root gap={3} pl={4}>
                         {withStableKeys(selected.content.experience, (e) => e.title ?? "exp").map(
                           ({ key, item: entry }) => (
-                            <List.Item key={key}>
-                              <Stack gap={1}>{renderEntryFields(entry)}</Stack>
+                            <List.Item key={key} minW={0} overflowWrap="anywhere">
+                              <Stack gap={1} minW={0}>
+                                {renderEntryFields(entry)}
+                              </Stack>
                             </List.Item>
                           ),
                         )}
@@ -485,7 +532,7 @@ export default function ResumesPage() {
                   ) : null}
 
                   {selected.content.education.length ? (
-                    <Stack gap={2}>
+                    <Stack gap={2} minW={0}>
                       <Heading as="h3" size="md">
                         Education
                       </Heading>
@@ -494,8 +541,10 @@ export default function ResumesPage() {
                           selected.content.education,
                           (e) => e.institution ?? "edu",
                         ).map(({ key, item: entry }) => (
-                          <List.Item key={key}>
-                            <Stack gap={1}>{renderEntryFields(entry)}</Stack>
+                          <List.Item key={key} minW={0} overflowWrap="anywhere">
+                            <Stack gap={1} minW={0}>
+                              {renderEntryFields(entry)}
+                            </Stack>
                           </List.Item>
                         ))}
                       </List.Root>
@@ -503,15 +552,17 @@ export default function ResumesPage() {
                   ) : null}
 
                   {selected.content.projects.length ? (
-                    <Stack gap={2}>
+                    <Stack gap={2} minW={0}>
                       <Heading as="h3" size="md">
                         Projects
                       </Heading>
                       <List.Root gap={3} pl={4}>
                         {withStableKeys(selected.content.projects, (e) => e.name ?? "proj").map(
                           ({ key, item: entry }) => (
-                            <List.Item key={key}>
-                              <Stack gap={1}>{renderEntryFields(entry)}</Stack>
+                            <List.Item key={key} minW={0} overflowWrap="anywhere">
+                              <Stack gap={1} minW={0}>
+                                {renderEntryFields(entry)}
+                              </Stack>
                             </List.Item>
                           ),
                         )}
@@ -527,8 +578,9 @@ export default function ResumesPage() {
                     Edit resume details
                   </Heading>
 
-                  {saveError ? (
+                  {saveErrorState ? (
                     <Box
+                      key={saveErrorState.nonce}
                       role="alert"
                       bg="#FEF2F2"
                       borderWidth="1px"
@@ -537,53 +589,74 @@ export default function ResumesPage() {
                       p={3}
                     >
                       <Text color="fg.error" fontWeight="semibold">
-                        {saveError}
+                        {saveErrorState.message}
                       </Text>
                     </Box>
                   ) : null}
 
-                  {savedNotice ? (
-                    <Box
-                      role="status"
-                      bg="#ECF7F5"
-                      borderWidth="1px"
-                      borderColor="#A5D8D0"
-                      borderRadius="md"
-                      p={3}
-                    >
+                  <Box
+                    role="status"
+                    aria-live="polite"
+                    bg={editStatus ? "forest.subtle" : undefined}
+                    borderWidth={editStatus ? "1px" : 0}
+                    borderColor={editStatus ? "forest.emphasized" : undefined}
+                    borderRadius="md"
+                    p={editStatus ? 3 : 0}
+                  >
+                    {editStatus ? (
                       <Text color="fg.success" fontWeight="semibold">
-                        Resume saved.
+                        {editStatus}
                       </Text>
-                    </Box>
-                  ) : null}
+                    ) : null}
+                  </Box>
 
                   <form onSubmit={handleSaveEdit} noValidate>
                     <Stack gap={4}>
                       <SimpleGrid columns={{ base: 1, md: 2 }} gap={4}>
-                        <Field.Root id="edit-resume-title">
-                          <Field.Label>Edit title</Field.Label>
+                        <Field.Root
+                          id="edit-resume-title"
+                          required
+                          invalid={invalidEditField === "title"}
+                        >
+                          <Field.Label>
+                            Edit title <Field.RequiredIndicator />
+                          </Field.Label>
                           <Input
                             type="text"
                             name="edit-title"
+                            maxLength={200}
                             bg="bg.panel"
                             borderColor="#6B7280"
                             value={editTitle}
-                            onChange={(event) => setEditTitle(event.target.value)}
+                            onChange={(event) => {
+                              setEditTitle(event.target.value);
+                              if (invalidEditField === "title") setInvalidEditField(null);
+                              if (editStatus) setEditStatus("");
+                            }}
                             disabled={saving}
                           />
                         </Field.Root>
 
-                        <Field.Root id="edit-resume-headline" required>
+                        <Field.Root
+                          id="edit-resume-headline"
+                          required
+                          invalid={invalidEditField === "headline"}
+                        >
                           <Field.Label>
                             Headline <Field.RequiredIndicator />
                           </Field.Label>
                           <Input
                             type="text"
                             name="edit-headline"
+                            maxLength={300}
                             bg="bg.panel"
                             borderColor="#6B7280"
                             value={editHeadline}
-                            onChange={(event) => setEditHeadline(event.target.value)}
+                            onChange={(event) => {
+                              setEditHeadline(event.target.value);
+                              if (invalidEditField === "headline") setInvalidEditField(null);
+                              if (editStatus) setEditStatus("");
+                            }}
                             disabled={saving}
                           />
                         </Field.Root>
@@ -594,10 +667,14 @@ export default function ResumesPage() {
                         <Textarea
                           name="edit-summary"
                           rows={4}
+                          maxLength={4000}
                           bg="bg.panel"
                           borderColor="#6B7280"
                           value={editSummary}
-                          onChange={(event) => setEditSummary(event.target.value)}
+                          onChange={(event) => {
+                            setEditSummary(event.target.value);
+                            if (editStatus) setEditStatus("");
+                          }}
                           disabled={saving}
                         />
                       </Field.Root>
@@ -607,10 +684,14 @@ export default function ResumesPage() {
                         <Input
                           type="text"
                           name="edit-skills"
+                          maxLength={5100}
                           bg="bg.panel"
                           borderColor="#6B7280"
                           value={editSkills}
-                          onChange={(event) => setEditSkills(event.target.value)}
+                          onChange={(event) => {
+                            setEditSkills(event.target.value);
+                            if (editStatus) setEditStatus("");
+                          }}
                           disabled={saving}
                         />
                       </Field.Root>
@@ -618,9 +699,9 @@ export default function ResumesPage() {
                       <div>
                         <Button
                           type="submit"
-                          bg="#0F5E59"
-                          color="#FFFFFF"
-                          _hover={{ bg: "#0C4C48" }}
+                          bg="forest.solid"
+                          color="forest.contrast"
+                          _hover={{ bg: "forest.fg" }}
                           loading={saving}
                           loadingText="Saving…"
                         >
