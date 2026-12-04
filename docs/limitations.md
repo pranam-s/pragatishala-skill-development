@@ -1,45 +1,29 @@
-# Limitations and evaluation
+# Limitations
 
-An assessment of what PragatiShala handles reliably today and where constraints remain.
+Known architectural constraints, security boundaries, and heuristic limits in PragatiShala.
 
-## What works reliably
+1. Access tokens stay valid until expiry. Refresh tokens persist in `refresh_tokens`, rotate single-use with reuse revocation, and revoke on `/auth/logout`, whereas issued access tokens (30-minute default TTL) validate statelessly until `exp`.
 
-Backend behavior is backed by 376 pytest tests reaching 98.73% line and branch coverage on `app` (at least 90% enforced in CI), strict mypy, Ruff, deptry, and vulture. API tests exercise real authentication, token rotation, ownership checks, validation, and error paths over ASGI.
+2. Tokens live in `localStorage`. Keeping tokens in browser storage avoids cross-origin cookie coordination for now, relying on strict TypeScript, zero third-party scripts, and escaped rendering to limit XSS surface. Moving tokens to `HttpOnly` cookies with CSRF checks sits on [roadmap.md](roadmap.md).
 
-End-to-end coverage spans both HTTP and browser flows. `scripts/e2e_smoke.sh` verifies registration, login, assessment, learning path, resume, market caching, refresh rotation and reuse detection, logout, and SSE over HTTP, while Playwright with `@axe-core/playwright` tests the React SPA against a live backend through the Vite dev proxy.
+3. Rate limiting and SSE state stay in one worker process. `RateLimitMiddleware` ([ADR 0007](adr/0007-rate-limiting.md)) and `EventBus` ([ADR 0004](adr/0004-realtime.md)) hold counters and subscriber queues in memory, so server restarts reset limits and drop buffered SSE events (clients track monotonic `seq` IDs to catch gaps and re-fetch REST state). Multi-worker deployments require Redis backing and reverse-proxy throttling ([deployment.md](deployment.md)).
 
-Every AI feature falls back deterministically to the rule-based engine and records `engine_used`. Provider clients handle markdown-fenced JSON, HTTP failures, timeouts, and schema mismatches under mocked transports.
+4. Rate limiting keys on socket peer by default. Without uvicorn `--proxy-headers` and a strict `--forwarded-allow-ips` allowlist matching the proxy, all clients share one proxy IP bucket.
 
-Interactive pages are keyboard-operable, labelled, and pass zero axe-core WCAG 2.1 AA violations.
+5. Account recovery flows are absent. Email verification, password reset, OAuth login, and automated lockout are not implemented.
 
-## Known limitations
+6. Rule-based skill scoring relies on lexical heuristics. The offline engine binds proficiency words and years within a sentence or clause, requires proximity between years figures and skill mentions, gates homograph aliases (`go`, `c`, `node`, `swift`, `cv`, `.net`, `lambda`) on nearby skill context, and differentiates lowercase `led` (leadership) from `LED`. It defaults unqualified mentions to `beginner`, treats reported speech like direct claims, and can skip edge phrasings such as `"Go-based services"` or standalone `"I use Go"`. Inspect `engine_used` to tell offline scores from LLM output.
 
-1. Coverage measurement requires `concurrency = ["greenlet"]`. Without it, SQLAlchemy greenlet switches disarm the coverage tracer and omit executed async lines. Any future async driver machinery should be checked to verify endpoint coverage remains visible.
+7. Prompt-injection defences act as boundaries, not isolation. User narratives pass to LLMs inside `<user_data>` tags with system instructions treating them strictly as data. Adversarial text can still sway prose phrasing, though outputs stay Pydantic-validated, scoped to the submitting user, and kept out of the shared market cache.
 
-2. Short-lived access tokens remain stateless until expiry. Refresh tokens are persisted in `refresh_tokens`, rotated single-use with reuse detection, and revoked on `/auth/logout`, while already-issued access tokens (30-minute default TTL) stay valid until their `exp` timestamp.
+8. Offline market snapshots use curated static INR data. Live compensation bands, hiring trends, and job postings depend on a configured LLM or future job-board integration.
 
-3. Tokens are stored in `localStorage`. Accepting this keeps the SPA stateless across separate origins for the MVP, with zero third-party scripts and strict TypeScript. Moving tokens to `HttpOnly` cookies with CSRF protection is tracked on the roadmap.
+9. Startup upgrades handle additive columns only. `SCHEMA_UPGRADES` ([ADR 0008](adr/0008-startup-schema-upgrades.md)) applies idempotent additive changes at boot; destructive changes require rebuilding local SQLite files until Alembic lands ([ADR 0003](adr/0003-database-migrations.md)).
 
-4. Rate limiting is single-process, and account recovery is absent. Auth and LLM-billed endpoints use an in-process sliding-window limiter ([ADR 0007](adr/0007-rate-limiting.md)), so multi-worker deployments require proxy-level throttling and limits clear on restart. Email verification, password reset, and account lockout are unimplemented.
+10. MySQL is untested in CI. `app/database.py` supports `mysql+aiomysql://...` alongside SQLite WAL, while automated workflows test SQLite only.
 
-5. Rule-based skill scoring relies on heuristics. The offline engine binds level words and years figures within the same sentence or clause, requires proximity between a years figure and a skill mention, gates homograph aliases (`go`, `c`, `node`, `swift`, `cv`, `.net`, `lambda`) unless skill context sits nearby, and treats lowercase `led` as leadership while gating all-caps `LED`. It misses unusual phrasings (such as `"I use Go"` without nearby skill words), defaults unqualified mentions to `beginner`, and treats reported speech like direct claims. Hard vetoes on phrases such as `"ready to go"`, `"the swift development of ..."`, `"a node in ..."`, or hyphen compounds (`"go-to"`), plus domain-cue checks on `cv` and `lambda`, can drop valid phrasings like `"Go-based services"` or unqualified `"lambdas"`. Check `engine_used` to distinguish rule-based scores from LLM output.
+11. Signing-secret validation blocks known mistakes, not weak random phrases. Startup checks reject `.env.example` substrings, keys under 32 bytes, under 12 distinct characters, and entropy under 3.0 bits per character; keyboard walks or repeated blocks can clear that bar. Generate secrets with `secrets.token_urlsafe(48)`.
 
-6. LLM prompt-injection defences are bounded rather than airtight. User text is wrapped in `<user_data>` tags and system prompts tell the model to treat it strictly as data, though adversarial prompts can still influence phrasing. Output stays strictly schema-validated, is shown only to the authoring user, and never enters the shared market cache.
+12. Async test coverage depends on greenlet tracing. `backend/pyproject.toml` sets `concurrency = ["greenlet"]` so SQLAlchemy async greenlet switches do not drop executed lines from pytest coverage.
 
-7. SSE delivery is in-process. `EventBus` does not share events across worker processes and drops buffered events on restart ([ADR 0004](adr/0004-realtime.md)). Client sequence numbers (`seq`) let subscribers spot drops and re-fetch authoritative REST state.
-
-8. Alembic migrations are not wired yet. Additive columns run through versioned startup steps in `SCHEMA_UPGRADES` ([ADR 0008](adr/0008-startup-schema-upgrades.md)), whereas destructive schema changes require rebuilding the dev database until Alembic is adopted ([ADR 0003](adr/0003-database-migrations.md)).
-
-9. Offline market data uses curated INR snapshots. Live salary figures and job-board listings require an external LLM or future job-board integrations.
-
-10. Frontend coverage focuses on application logic. The API client, auth context, utilities, and page and layout components are covered by 80 Vitest tests (96.73% line coverage), while `main.tsx` and test helpers are excluded from coverage reporting in `vite.config.ts`.
-
-11. MySQL is untested in CI. The async MySQL connection URL (`mysql+aiomysql://...`) is supported by `app/database.py`, whereas CI tests SQLite only.
-
-12. The signing-secret validator catches configuration mistakes rather than weak passphrases. Substring placeholder matching blocks copied `.env.example` strings and the entropy floor stops repeated-character keys, yet keyboard walks or repeated blocks can clear Shannon entropy. Generate secrets with `secrets.token_urlsafe(48)` as documented.
-
-13. Rate limiting reads the socket peer by default. Behind a reverse proxy without `--proxy-headers` and a restricted `--forwarded-allow-ips`, clients share the proxy IP bucket. Apply the proxy posture in [deployment.md](deployment.md) before exposing a deployment.
-
-## Evaluation against the PRD
-
-Phase 1 and Phase 2 acceptance criteria in [PRD.md](PRD.md) are met. In Phase 3, Playwright WCAG 2.1 AA E2E verification, refresh token rotation/revocation, security response headers, and `role_profile` `related_titles` matching are complete, while the remaining items stay tracked in [roadmap.md](roadmap.md).
+13. Frontend coverage excludes bootstrap and test helpers. `frontend/vite.config.ts` omits `main.tsx` and test utilities, measuring routes, components, `AuthContext`, the API client, and utility modules.

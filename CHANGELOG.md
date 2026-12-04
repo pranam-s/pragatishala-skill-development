@@ -7,29 +7,24 @@ All notable changes to PragatiShala are documented here. Format follows [Keep a 
 ### Added
 
 - Root `.gitattributes` enforcing LF line endings for text files and binary handling for `*.png` assets.
-- `ActivityStatus.test.tsx` and `Footer.test.tsx` (with `Footer.tsx` included in Vitest coverage), plus expanded Vitest and Playwright E2E coverage for `/not-found`, mobile `375x812` viewport checks, `<title>` assertions, `aria-invalid`, and live SSE updates.
-- `actions/cache@v5` caching for Playwright Chromium, `npm audit --audit-level=high`, and `pip-audit` steps in `.github/workflows/ci.yml`.
+- Component tests for `ActivityStatus` and `Footer`, plus expanded Vitest and Playwright E2E coverage for `/not-found`, `375x812` mobile keyboard navigation, `<title>` updates, `aria-invalid`, and live SSE state transitions.
+- `actions/cache@v5` caching for Playwright Chromium, `npm audit --audit-level=high`, and `pip-audit` checks in `.github/workflows/ci.yml`.
+- Product UI screenshots (`docs/screenshots/01-home.png` through `09-profile.png`).
 
 ### Changed
 
-- Migrated `frontend/vite.config.ts` from deprecated `build.rollupOptions.output.manualChunks` to Vite 8 `build.rolldownOptions.output.codeSplitting`.
-- Replaced `react-router-dom` imports across `frontend/src/` with direct `react-router` v8 imports and updated `frontend/package.json`.
-- Updated `frontend/` components to use `theme.ts` semantic tokens (`brand.*`, `forest.*`) and shared `EMAIL_PATTERN` validation in `frontend/src/utils/validation.ts`.
-- Raised the `sqlalchemy[asyncio]` floor in `backend/pyproject.toml` to `>=2.1.9` to match `uv.lock` and refreshed the lockfile.
-- Synchronized documentation (`README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `frontend/README.md`, `docs/`, and ADRs) with Python 3.13, Node 26 LTS, Biome 2.6.10, TypeScript 7.0.2, refresh token rotation, full frontend parity, and active CI workflows.
-- Updated `LICENSE` copyright years to `2025-2026 Pranam Srivastava`.
-- Replaced `docs/screenshots/` with nine full-page desktop screenshots (`01-home.png` through `09-profile.png`, `1440x900` viewport) captured against the warm editorial UI and live backend.
+- Migrated `frontend/vite.config.ts` from `build.rollupOptions.output.manualChunks` to Vite 8 `build.rolldownOptions.output.codeSplitting`.
+- Replaced `react-router-dom` imports across `frontend/src/` with direct `react-router` v8 imports.
+- Standardized frontend styling on `theme.ts` semantic tokens (`brand.*`, `forest.*`) and shared email validation in `frontend/src/utils/validation.ts`.
+- Raised the `sqlalchemy[asyncio]` floor in `backend/pyproject.toml` to `>=2.1.9` and refreshed `uv.lock` and `pyjwt>=2.15.1`.
+- Rewrote repository documentation for external readers and aligned stack references with Python 3.13, Node 26 LTS, Biome 2.6.10, TypeScript 7.0.2, and React Router 8.
 
 ### Fixed
 
-- Fixed SSE reconnection on clean stream close (`done: true`), distinguished transient token refresh failures from hard `401`/`403`/`429` responses in `subscribeEvents`, and reset retry attempts via `onOpen`.
-- Synced mid-session `clearTokens()` calls to `AuthContext` via `onAuthCleared` so expired sessions immediately clear user state and redirect protected routes.
-- Eliminated guest route bootstrap flicker on `/`, `/login`, and `/register`, disabled logout controls while requests are in flight with `{ replace: true }`, and fixed `ResumesPage`, `ProfilePage`, `LearningPath`, `SkillAssessment`, and `MarketInsightsPage` state and validation edge cases.
-- Improved accessibility and mobile layout: SPA route-change focus management on `#main-content`, re-announced repeated `role="alert"` validation errors, `aria-invalid` on invalid fields, persistent `role="status"` regions, `role="list"` on styled `<ol>` lists, and `overflowWrap="anywhere"` on long text.
-
-### Removed
-
-- Removed internal review notes and build logs, and stripped internal tracking IDs from code comments.
+- Fixed SSE reconnection on clean stream close (`done: true`), isolated transient token refresh errors from terminal `401`/`403`/`429` responses in `subscribeEvents`, and reset backoff via `onOpen`.
+- Propagated mid-session `clearTokens()` calls to `AuthContext` via `onAuthCleared` so expired sessions clear user state immediately and redirect protected routes.
+- Eliminated guest-route bootstrap flicker, prevented duplicate logout requests, and fixed validation, focus, and state edge cases across assessment, learning-path, resume, market, and profile forms.
+- Added SPA route-change focus handoff (`RouteFocusManager` targeting `#main-content`), repeated `role="alert"` error re-announcement, persistent `role="status"` regions, `aria-invalid` bindings, and responsive wrapping on narrow screens.
 
 ## [0.2.0] - 2026-12-03
 
@@ -37,25 +32,25 @@ All notable changes to PragatiShala are documented here. Format follows [Keep a 
 
 - Server-side refresh token persistence (`refresh_tokens` table), single-use rotation, reuse detection revoking active user tokens, and `POST /api/v1/auth/logout` revocation.
 - `SecurityHeadersMiddleware` setting `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Cache-Control: no-store` on `/api/v1/auth/*` endpoints.
-- SQLite connection PRAGMAs (`busy_timeout=5000`, `foreign_keys=ON`, WAL mode) and `BEGIN IMMEDIATE` startup locking.
-- `CurrentUserStateless` dependency so SSE streams release database connections before streaming, plus `MAX_SUBSCRIBERS_PER_USER = 5` and CR/LF field sanitization on SSE frames.
+- SQLite connection PRAGMAs (`busy_timeout=5000`, `foreign_keys=ON`, WAL mode), `BEGIN IMMEDIATE` startup locking, and MySQL `GET_LOCK`/`RELEASE_LOCK` initialization guards.
+- `CurrentUserStateless` dependency so SSE streams release database connections before streaming, `MAX_SUBSCRIBERS_PER_USER = 5`, and CR/LF field sanitization on SSE frames.
 - `RoleProfile.related_titles` matching in `role_profile()` so titles like `Backend Developer` resolve directly to `Software Engineer`.
 - Full frontend UI parity: warm editorial Chakra UI v3 theme (`Fraunces`, `Plus Jakarta Sans`, `JetBrains Mono`), assessment history, saved learning paths, Resume Builder (`/resumes`), Market Insights (`/market`), and `ActivityStatus` live SSE banner.
 - Playwright end-to-end and `@axe-core/playwright` WCAG 2.1 AA test suite (`frontend/e2e/app.spec.ts`) wired into GitHub Actions CI alongside Dependabot `uv` updates.
-- Dead-code and dependency checks: `deptry` and `vulture` on the backend, Biome 2.6.10 and `knip` on the frontend, plus `docs/design.md`.
+- Static analysis and dead-code gates: `deptry` and `vulture` on the backend, Biome 2.6.10 and `knip` on the frontend, plus `docs/design.md`.
 
 ### Changed
 
 - Upgraded toolchain baselines to Python 3.13, Node 26 LTS, TypeScript 7.0.2, Biome 2.6.10, Vite 8, and Chakra UI v3.38.
 - Offloaded Argon2id password hashing and verification via `asyncio.to_thread` to avoid blocking the async event loop.
-- Expanded test coverage to 343 backend tests (98.84% line and branch coverage) and 66 frontend Vitest tests.
 
 ### Fixed
 
 - Hardened `/healthz` to return `{"status":"ok"}` by default and disabled `/api/docs` and `/api/openapi.json` unless `PRAGATISHALA_DEBUG=true`.
 - Hardened JWT subject parsing (ASCII digits only), `iss`/`aud`/`iat`/`jti` claim checks, HS-family algorithm pinning, and substring placeholder matching on signing secrets.
+- Isolated `SlidingWindowLimiter` for `/auth/refresh` on `app.state`, tracked per-key window lengths accurately, clamped rule-based resume fallbacks to `ResumeContent` bounds, and added `Terraform` skill and module templates.
 - Refined rule-based skill engine precision: lowercase `led` handling, decimal years parsing, comma-list level sharing bounded by discourse markers and years figures, homograph vetoes and domain cues, and `ASP.NET` detection.
-- Added per-user hourly budget (`PRAGATISHALA_MARKET_REFRESH_PER_HOUR`, default 6) on `refresh=true` market queries, `model_used` persistence, startup column upgrades (`schema_upgrades` table), and rate-limit refunds on 3xx redirects.
+- Added per-user hourly budget (`PRAGATISHALA_MARKET_REFRESH_PER_HOUR`, default 6) on `refresh=true` market queries, `model_used` persistence, startup column upgrades (`schema_upgrades` table), bounded list queries, expired refresh-token pruning, and rate-limit refunds on 3xx redirects.
 
 ## [0.1.0] - 2026-09-11
 
