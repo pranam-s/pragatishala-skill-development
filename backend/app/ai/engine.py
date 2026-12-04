@@ -326,7 +326,7 @@ def _score_mentions(text: str) -> dict[str, SkillScore]:
     pending_ambiguous: list[tuple[int, int, str, str, int, int]] = []
     for span in raw_spans:
         start, end, _canonical, alias = span
-        if alias == "led" and _CAUSATIVE_LED.search(lowered, end, end + _CAUSATIVE_LED_LOOKAHEAD):
+        if alias == "led" and _CAUSATIVE_LED.match(lowered, end, end + _CAUSATIVE_LED_LOOKAHEAD):
             continue
         if alias in _AMBIGUOUS_ALIASES and _context_required(text, alias, start, end):
             left, right = _sentence_bounds(masked, start, end)
@@ -535,6 +535,12 @@ _MODULE_TEMPLATES: dict[str, tuple[str, int, list[str], str]] = {
         35,
         ["https://kubernetes.io/docs/tutorials/"],
         "Deploy a containerized app on a local cluster.",
+    ),
+    "Terraform": (
+        "Infrastructure as code: providers, state management, modules, and workspaces.",
+        25,
+        ["https://developer.hashicorp.com/terraform/tutorials"],
+        "Provision a multi-tier cloud environment with reusable modules.",
     ),
     "CI/CD": (
         "Pipelines, automated tests, and deployment strategies.",
@@ -848,12 +854,12 @@ def _rule_based_resume(
 ) -> ResumeContent:
     """Template-driven resume drafting with action-oriented bullets."""
     profile = role_profile(target_role)
-    skill_list = [s.strip() for s in skills if s.strip()] or list(profile.required)
+    skill_list = [s.strip()[:100] for s in skills if s.strip()][:50] or list(profile.required)[:50]
 
     experience_entries: list[dict[str, str]] = []
-    for chunk in _split_paragraphs(experience_text):
+    for chunk in _split_paragraphs(experience_text)[:30]:
         first_line, _, rest = chunk.partition("\n")
-        bullets = _bullets_from(rest or chunk)
+        bullets = _bullets_from(rest or chunk)[:8000]
         experience_entries.append(
             {
                 "title": first_line.strip()[:120] or "Experience",
@@ -862,12 +868,12 @@ def _rule_based_resume(
         )
 
     education_entries = [
-        {"institution": chunk.strip().splitlines()[0][:120], "details": chunk.strip()}
-        for chunk in _split_paragraphs(education_text)
+        {"institution": chunk.strip().splitlines()[0][:120], "details": chunk.strip()[:2000]}
+        for chunk in _split_paragraphs(education_text)[:20]
     ]
     project_entries = [
-        {"name": chunk.strip().splitlines()[0][:120], "details": _bullets_from(chunk)}
-        for chunk in _split_paragraphs(projects_text)
+        {"name": chunk.strip().splitlines()[0][:120], "details": _bullets_from(chunk)[:4000]}
+        for chunk in _split_paragraphs(projects_text)[:30]
     ]
 
     role_title = profile.title if target_role else "Professional"
@@ -883,8 +889,8 @@ def _rule_based_resume(
     )
 
     return ResumeContent(
-        headline=f"{full_name or 'Your Name'} - {role_title}",
-        professional_summary=summary,
+        headline=f"{full_name or 'Your Name'} - {role_title}"[:300],
+        professional_summary=summary[:4000],
         skills=skill_list,
         experience=experience_entries,
         education=education_entries,

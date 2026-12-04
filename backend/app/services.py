@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, select, update
+from sqlalchemy import CursorResult, delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -110,8 +110,24 @@ def _build_token_pair(user_id: int) -> tuple[TokenPair, RefreshToken]:
     return pair, record
 
 
+async def _prune_expired_refresh_tokens(
+    session: AsyncSession, user_id: int, *, now: datetime | None = None
+) -> None:
+    """Delete refresh tokens for *user_id* whose expiry has passed."""
+    cutoff = now or datetime.now(UTC)
+    await session.execute(
+        delete(RefreshToken)
+        .where(
+            RefreshToken.user_id == user_id,
+            RefreshToken.expires_at <= cutoff,
+        )
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def issue_token_pair(session: AsyncSession, user_id: int) -> TokenPair:
     """Mint a new access + refresh token pair and persist the refresh ``jti``."""
+    await _prune_expired_refresh_tokens(session, user_id)
     pair, record = _build_token_pair(user_id)
     session.add(record)
     await session.commit()
@@ -169,6 +185,7 @@ async def rotate_refresh_token(session: AsyncSession, refresh_token: str) -> Tok
         await session.commit()
         raise InvalidCredentialsError("invalid or expired refresh token")
 
+    await _prune_expired_refresh_tokens(session, user_id, now=now)
     pair, new_record = _build_token_pair(user_id)
     session.add(new_record)
     await session.commit()
@@ -216,10 +233,7 @@ async def logout_tokens(
 
 def apply_profile_update(user: User, payload: UserUpdate) -> User:
     """Apply profile updates onto *user* (caller commits)."""
-    changes = payload.model_dump(exclude_unset=True)
-    for field_name, value in changes.items():
-        if field_name == "full_name" and isinstance(value, str):
-            value = value.strip()
+    for field_name, value in payload.model_dump(exclude_unset=True).items():
         setattr(user, field_name, value)
     return user
 
@@ -274,12 +288,19 @@ async def run_assessment(
     return assessment
 
 
-async def list_assessments(session: AsyncSession, user_id: int) -> list[Assessment]:
-    """All assessments owned by *user_id*, newest first."""
+_MAX_LIST_LIMIT = 100
+
+
+async def list_assessments(
+    session: AsyncSession, user_id: int, *, limit: int = _MAX_LIST_LIMIT
+) -> list[Assessment]:
+    """Assessments owned by *user_id*, newest first (capped at 100)."""
+    capped_limit = max(1, min(limit, _MAX_LIST_LIMIT))
     result = await session.execute(
         select(Assessment)
         .where(Assessment.user_id == user_id)
         .order_by(Assessment.created_at.desc(), Assessment.id.desc())
+        .limit(capped_limit)
     )
     return list(result.scalars().all())
 
@@ -308,7 +329,7 @@ async def generate_learning_path(
     if payload.assessment_id is not None:
         assessment = await get_assessment(session, user.id, payload.assessment_id)
     else:
-        existing = await list_assessments(session, user.id)
+        existing = await list_assessments(session, user.id, limit=1)
         if not existing:
             msg = "run a skill assessment first or provide an assessment_id"
             raise NotFoundError(msg)
@@ -349,12 +370,16 @@ async def generate_learning_path(
     return path
 
 
-async def list_learning_paths(session: AsyncSession, user_id: int) -> list[LearningPath]:
-    """All learning paths owned by *user_id*, newest first."""
+async def list_learning_paths(
+    session: AsyncSession, user_id: int, *, limit: int = _MAX_LIST_LIMIT
+) -> list[LearningPath]:
+    """Learning paths owned by *user_id*, newest first (capped at 100)."""
+    capped_limit = max(1, min(limit, _MAX_LIST_LIMIT))
     result = await session.execute(
         select(LearningPath)
         .where(LearningPath.user_id == user_id)
         .order_by(LearningPath.created_at.desc(), LearningPath.id.desc())
+        .limit(capped_limit)
     )
     return list(result.scalars().all())
 
@@ -410,12 +435,16 @@ async def generate_resume(
     return resume
 
 
-async def list_resumes(session: AsyncSession, user_id: int) -> list[Resume]:
-    """All resumes owned by *user_id*, newest first."""
+async def list_resumes(
+    session: AsyncSession, user_id: int, *, limit: int = _MAX_LIST_LIMIT
+) -> list[Resume]:
+    """Resumes owned by *user_id*, newest first (capped at 100)."""
+    capped_limit = max(1, min(limit, _MAX_LIST_LIMIT))
     result = await session.execute(
         select(Resume)
         .where(Resume.user_id == user_id)
         .order_by(Resume.created_at.desc(), Resume.id.desc())
+        .limit(capped_limit)
     )
     return list(result.scalars().all())
 

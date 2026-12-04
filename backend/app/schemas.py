@@ -133,7 +133,7 @@ class LearningModule(BaseModel):
     description: str
     skills_covered: list[str]
     estimated_hours: int = Field(ge=1, le=500)
-    resources: list[str] = []
+    resources: list[str] = Field(default_factory=list)
     milestone: str
 
 
@@ -265,4 +265,4 @@ class PlatformEvent(BaseModel):
 
     type: str
     message: str
-    payload: dict[str, Any] = {}
+    payload: dict[str, Any] = Field(default_factory=dict)

@@ -65,6 +65,7 @@ SKILLS: tuple[SkillDef, ...] = (
     SkillDef("GCP", "cloud", ("google cloud", "google cloud platform"), 7),
     SkillDef("Docker", "devops", ("containers", "containerization"), 8),
     SkillDef("Kubernetes", "devops", ("k8s",), 8),
+    SkillDef("Terraform", "devops", ("infrastructure as code",), 8),
     SkillDef(
         "CI/CD", "devops", ("ci cd", "continuous integration", "jenkins", "github actions"), 8
     ),
