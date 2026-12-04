@@ -6,6 +6,8 @@ All notable changes to PragatiShala are documented here. Format follows [Keep a 
 
 ### Added
 
+- Optional Redis multi-worker scaling configured via `PRAGATISHALA_REDIS_URL` (`redis://` / `rediss://`) and `PRAGATISHALA_REDIS_KEY_PREFIX` (`pragatishala` default), wiring `RedisEventBus` (atomic per-user `seq` counters and dynamic pub/sub channel subscriptions with reconnect backoff) and `RedisSlidingWindowLimiter` (atomic sorted-set Lua script with targeted `ZREM` hit refunds and fail-open `RedisError` resilience) across both `RateLimitMiddleware` and per-user market refresh budgets (`RefreshLimiterDep`).
+- Offline multi-worker Redis integration and unit tests in `backend/tests/test_redis_scaling.py` plus URL validation tests in `backend/tests/test_config.py`.
 - `HttpOnly` cookie session transport (`pragatishala_access`, `pragatishala_refresh`) paired with constant-time double-submit CSRF protection (`pragatishala_csrf` / `X-CSRF-Token`) and `GET /api/v1/auth/csrf`, with automatic client CSRF recovery and `Cookie` + `Bearer` dual support.
 - Single-use SHA-256-hashed `account_action_tokens` table, `users.email_verified` startup schema upgrade (`0003-users-email-verified`), and `EmailSender` abstraction (`console`, `noop`, `smtp` with header CR/LF validation).
 - Email verification (`POST /api/v1/auth/verify-email/request`, `POST /api/v1/auth/verify-email`) and password recovery (`POST /api/v1/auth/forgot-password`, `POST /api/v1/auth/reset-password`) endpoints plus `ForgotPasswordPage`, `ResetPasswordPage`, `VerifyEmailPage`, and profile verification controls.
@@ -16,6 +18,7 @@ All notable changes to PragatiShala are documented here. Format follows [Keep a 
 
 ### Changed
 
+- Updated `RateLimitMiddleware`, `deps.get_event_bus`, `deps.get_refresh_limiter`, and FastAPI `lifespan` to resolve `EventBusProtocol` and `RateLimiter` dynamically so Redis-backed instances replace in-process defaults whenever `PRAGATISHALA_REDIS_URL` is configured.
 - Migrated frontend session management (`client.ts` and `AuthContext.tsx`) from `localStorage` tokens to `credentials: "include"` `HttpOnly` cookies with `X-CSRF-Token` headers.
 - Migrated `frontend/vite.config.ts` from `build.rollupOptions.output.manualChunks` to Vite 8 `build.rolldownOptions.output.codeSplitting`.
 - Replaced `react-router-dom` imports across `frontend/src/` with direct `react-router` v8 imports.

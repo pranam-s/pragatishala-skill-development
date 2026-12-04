@@ -11,6 +11,7 @@ import math
 from collections import Counter
 from functools import lru_cache
 from typing import Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -59,6 +60,12 @@ class Settings(BaseSettings):
     # Default to a local SQLite database for development. For production set a
     # MySQL URL such as: mysql+aiomysql://user:pass@host:3306/pragatishala
     database_url: str = "sqlite+aiosqlite:///./pragatishala.db"
+
+    # --- Redis (optional multi-worker scaling) ---
+    # Leave unset for single-worker in-process SSE and rate limiting; set a
+    # redis:// or rediss:// URL to share state across multiple workers.
+    redis_url: str | None = None
+    redis_key_prefix: str = "pragatishala"
 
     # --- Auth ---
     jwt_secret_key: SecretStr
@@ -221,6 +228,35 @@ class Settings(BaseSettings):
             msg = "market settings must be zero or positive"
             raise ValueError(msg)
         return value
+
+    @field_validator("redis_url", mode="before")
+    @classmethod
+    def _coerce_blank_redis_url(cls, value: object) -> object:
+        """Treat empty or whitespace-only env strings as unset."""
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
+
+    @field_validator("redis_url")
+    @classmethod
+    def _valid_redis_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parsed = urlsplit(value)
+        if parsed.scheme.lower() not in {"redis", "rediss"} or not parsed.netloc:
+            msg = "redis_url must use the redis:// or rediss:// scheme with a host"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("redis_key_prefix")
+    @classmethod
+    def _non_empty_redis_prefix(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            msg = "redis_key_prefix must not be empty"
+            raise ValueError(msg)
+        return stripped
 
     @model_validator(mode="after")
     def _validate_cookie_samesite_secure(self) -> Self:
