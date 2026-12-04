@@ -1,0 +1,9 @@
+node_modules/
+dist/
+coverage/
+.vite/
+test-results/
+playwright-report/
+.env
+.env.*
+e2e/

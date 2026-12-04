@@ -4,8 +4,13 @@ All notable changes to PragatiShala are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-04
+
 ### Added
 
+- Alembic async migration scaffolding (`backend/alembic.ini`, `backend/migrations/env.py`, baseline `0001_initial_schema.py`) and `backend/tests/test_migrations.py` verifying `alembic upgrade head`, `alembic check` parity with `Base.metadata`, and `schema_upgrades` coexistence.
+- Multi-stage `backend/Dockerfile`, `frontend/Dockerfile`, SSE-safe `frontend/nginx.conf`, `.env.docker.example`, and `docker-compose.yml` running MySQL 8.4, Redis 7, FastAPI/uvicorn, and nginx.
+- Live MySQL 8.4 integration suite (`backend/tests_mysql/test_mysql_integration.py`) plus CI jobs for `MySQL Integration (alembic + pytest)`, `Mutation Testing (mutmut)` over `app/security.py` and `app/ratelimit.py`, and `Docker & Compose` validation.
 - Optional Redis multi-worker scaling configured via `PRAGATISHALA_REDIS_URL` (`redis://` / `rediss://`) and `PRAGATISHALA_REDIS_KEY_PREFIX` (`pragatishala` default), wiring `RedisEventBus` (atomic per-user `seq` counters and dynamic pub/sub channel subscriptions with reconnect backoff) and `RedisSlidingWindowLimiter` (atomic sorted-set Lua script with targeted `ZREM` hit refunds and fail-open `RedisError` resilience) across both `RateLimitMiddleware` and per-user market refresh budgets (`RefreshLimiterDep`).
 - Offline multi-worker Redis integration and unit tests in `backend/tests/test_redis_scaling.py` plus URL validation tests in `backend/tests/test_config.py`.
 - `HttpOnly` cookie session transport (`pragatishala_access`, `pragatishala_refresh`) paired with constant-time double-submit CSRF protection (`pragatishala_csrf` / `X-CSRF-Token`) and `GET /api/v1/auth/csrf`, with automatic client CSRF recovery and `Cookie` + `Bearer` dual support.
@@ -18,6 +23,7 @@ All notable changes to PragatiShala are documented here. Format follows [Keep a 
 
 ### Changed
 
+- Bumped backend (`backend/pyproject.toml`, `backend/app/__init__.py`) and frontend (`frontend/package.json`) package versions to `0.3.0`.
 - Updated `RateLimitMiddleware`, `deps.get_event_bus`, `deps.get_refresh_limiter`, and FastAPI `lifespan` to resolve `EventBusProtocol` and `RateLimiter` dynamically so Redis-backed instances replace in-process defaults whenever `PRAGATISHALA_REDIS_URL` is configured.
 - Migrated frontend session management (`client.ts` and `AuthContext.tsx`) from `localStorage` tokens to `credentials: "include"` `HttpOnly` cookies with `X-CSRF-Token` headers.
 - Migrated `frontend/vite.config.ts` from `build.rollupOptions.output.manualChunks` to Vite 8 `build.rolldownOptions.output.codeSplitting`.

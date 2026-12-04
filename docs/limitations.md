@@ -18,9 +18,9 @@ Known architectural constraints, security boundaries, and heuristic limits in Pr
 
 8. Offline market snapshots use curated static INR data. Live compensation bands, hiring trends, and job postings depend on a configured LLM or future job-board integration.
 
-9. Startup upgrades handle additive columns only. `SCHEMA_UPGRADES` ([ADR 0008](adr/0008-startup-schema-upgrades.md)) applies idempotent additive changes at boot; destructive changes require rebuilding local SQLite files until Alembic lands ([ADR 0003](adr/0003-database-migrations.md)).
+9. Local SQLite startup upgrades handle additive columns only. `SCHEMA_UPGRADES` ([ADR 0008](adr/0008-startup-schema-upgrades.md)) applies idempotent additive columns at boot for disposable SQLite files; destructive schema evolution belongs in Alembic migrations under `backend/migrations/` ([ADR 0003](adr/0003-database-migrations.md)).
 
-10. MySQL is untested in CI. `app/database.py` supports `mysql+aiomysql://...` alongside SQLite WAL, while automated workflows test SQLite only.
+10. Live Redis is not yet exercised in CI. `backend/tests/test_redis_scaling.py` tests `RedisEventBus` and `RedisSlidingWindowLimiter` with an in-memory Redis protocol double rather than a live Redis server container, whereas MySQL 8.4 is tested live in CI (`backend/tests_mysql/test_mysql_integration.py`).
 
 11. Signing-secret validation blocks known mistakes, not weak random phrases. Startup checks reject `.env.example` substrings, keys under 32 bytes, under 12 distinct characters, and entropy under 3.0 bits per character; keyboard walks or repeated blocks can clear that bar. Generate secrets with `secrets.token_urlsafe(48)`.
 

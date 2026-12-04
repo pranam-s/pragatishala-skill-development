@@ -38,10 +38,10 @@ jobs:
         run: uv sync --frozen --all-groups
 
       - name: Ruff lint
-        run: uv run ruff check app tests
+        run: uv run ruff check app tests migrations tests_mysql
 
       - name: Ruff format check
-        run: uv run ruff format --check app tests
+        run: uv run ruff format --check app tests migrations tests_mysql
 
       - name: mypy (strict)
         run: uv run mypy
@@ -153,3 +153,100 @@ jobs:
       - name: Run Playwright E2E and axe-core checks
         working-directory: frontend
         run: npm run test:e2e
+
+  mysql-integration:
+    name: MySQL Integration (alembic + pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: pragatishala_test
+          MYSQL_USER: pragatishala
+          MYSQL_PASSWORD: pragatishala-test-password
+          MYSQL_ROOT_PASSWORD: pragatishala-root-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -upragatishala -ppragatishala-test-password --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.1
+        with:
+          version: "latest"
+          working-directory: backend
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Python
+        run: uv python install
+
+      - name: Install dependencies (with MySQL extra)
+        run: uv sync --frozen --all-groups --extra mysql
+
+      - name: Run Alembic upgrade and drift check on MySQL
+        env:
+          PRAGATISHALA_JWT_SECRET_KEY: ci-secret-0123456789abcdef-ci-secret
+          PRAGATISHALA_DATABASE_URL: mysql+aiomysql://pragatishala:pragatishala-test-password@127.0.0.1:3306/pragatishala_test
+        run: |
+          uv run alembic upgrade head
+          uv run alembic check
+
+      - name: Run MySQL integration tests
+        env:
+          PRAGATISHALA_JWT_SECRET_KEY: ci-secret-0123456789abcdef-ci-secret
+          PRAGATISHALA_TEST_MYSQL_URL: mysql+aiomysql://pragatishala:pragatishala-test-password@127.0.0.1:3306/pragatishala_test
+        run: uv run pytest tests_mysql --no-cov
+
+  mutation:
+    name: Mutation Testing (mutmut)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.1
+        with:
+          version: "latest"
+          working-directory: backend
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Python
+        run: uv python install
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-groups
+
+      - name: Run mutmut on security and rate-limiting modules
+        env:
+          PRAGATISHALA_JWT_SECRET_KEY: ci-secret-0123456789abcdef-ci-secret
+        run: |
+          uv run --group mutation mutmut run
+          uv run --group mutation mutmut results
+
+  docker:
+    name: Docker & Compose
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate Docker Compose configuration
+        run: docker compose --env-file .env.docker.example config -q
+
+      - name: Build backend image
+        run: docker build -t pragatishala-backend:ci ./backend
+
+      - name: Build frontend image
+        run: docker build -t pragatishala-frontend:ci ./frontend

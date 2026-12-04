@@ -1,9 +1,10 @@
 [project]
 name = "pragatishala-backend"
-version = "0.1.0"
+version = "0.3.0"
 requires-python = ">=3.13"
 dependencies = [
     "aiosqlite>=0.22.1",
+    "alembic>=1.14.0",
     "argon2-cffi>=25.1.0",
     "email-validator>=2.3.0",
     "fastapi>=0.165.1",
@@ -21,7 +22,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-mysql = ["aiomysql>=0.2.0"]
+mysql = ["aiomysql>=0.2.0", "cryptography>=44.0.0"]
 
 [dependency-groups]
 dev = [
@@ -33,6 +34,9 @@ dev = [
     "ruff>=0.16.7",
     "deptry>=0.25.1",
     "vulture>=2.16",
+]
+mutation = [
+    "mutmut>=3.7.0",
 ]
 
 [tool.deptry]
@@ -46,10 +50,20 @@ argon2-cffi = "argon2"
 # DEP002 (declared, never imported directly):
 #   aiosqlite        SQLAlchemy driver, selected via the DATABASE_URL scheme
 #   aiomysql         Optional MySQL async driver, selected via DATABASE_URL
+#   alembic          CLI/test migration runner (invoked outside app/)
+#   cryptography     Required by pymysql for MySQL 8.4 caching_sha2_password auth
 #   email-validator  pydantic[email] extra, used at validation time
 #   python-multipart imported lazily by Starlette for form bodies
 #   uvicorn          the server process itself
-DEP002 = ["aiomysql", "aiosqlite", "email-validator", "python-multipart", "uvicorn"]
+DEP002 = [
+    "aiomysql",
+    "aiosqlite",
+    "alembic",
+    "cryptography",
+    "email-validator",
+    "python-multipart",
+    "uvicorn",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.12,<0.14.0"]
@@ -62,7 +76,7 @@ module-root = ""
 [tool.ruff]
 line-length = 100
 target-version = "py313"
-src = ["app", "tests"]
+src = ["app", "tests", "migrations", "tests_mysql"]
 
 [tool.ruff.lint]
 select = [
@@ -86,6 +100,7 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S105", "S106", "S107"]  # hardcoded test credentials are intentional
+"tests_mysql/*" = ["S105", "S106", "S107"]
 "app/ai/skills_data.py" = ["E501"]  # curated data table: long unbreakable URLs and copy
 
 [tool.mypy]
@@ -109,3 +124,13 @@ filterwarnings = [
 # SQLAlchemy's async engine executes sync code inside greenlets; without this
 # the tracer is disarmed across greenlet switches and request code goes unmeasured.
 concurrency = ["greenlet"]
+
+[tool.mutmut]
+source_paths = ["app"]
+only_mutate = ["app/security.py", "app/ratelimit.py"]
+pytest_add_cli_args = ["--no-cov"]
+pytest_add_cli_args_test_selection = [
+    "tests/test_security.py",
+    "tests/test_ratelimit.py",
+    "tests/test_redis_scaling.py",
+]
