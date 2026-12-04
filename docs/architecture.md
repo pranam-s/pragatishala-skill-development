@@ -62,9 +62,9 @@ Both `EventBus` (in-process default) and `RedisEventBus` (enabled when `PRAGATIS
 
 ### Database
 
-Async SQLAlchemy 2.1 runs over `aiosqlite` in development and supports MySQL via `aiomysql` in production. Tables are `users`, `refresh_tokens`, `account_action_tokens`, `assessments`, `learning_paths`, `resumes`, `market_reports`, and `schema_upgrades`.
+Async SQLAlchemy 2.1 runs over `aiosqlite` in development and supports MySQL 8.4 via `aiomysql` in production. Tables are `users`, `refresh_tokens`, `account_action_tokens`, `assessments`, `learning_paths`, `resumes`, `market_reports`, and `schema_upgrades`.
 
-SQLite connections execute `PRAGMA busy_timeout=5000`, `PRAGMA foreign_keys=ON`, and `PRAGMA journal_mode=WAL`, and `init_db()` acquires `BEGIN IMMEDIATE` on SQLite before running idempotent `create_all` and `SCHEMA_UPGRADES` ([ADR 0008](adr/0008-startup-schema-upgrades.md)). Alembic remains deferred until the first destructive schema change or production deployment ([ADR 0003](adr/0003-database-migrations.md)).
+Async Alembic (`backend/alembic.ini`, `backend/migrations/env.py`, baseline `0001_initial_schema.py`) manages versioned schema migrations for MySQL and containerized deployments, excluding `schema_upgrades` during `alembic check` ([ADR 0003](adr/0003-database-migrations.md)). For local SQLite development and hermetic tests, SQLite connections execute `PRAGMA busy_timeout=5000`, `PRAGMA foreign_keys=ON`, and `PRAGMA journal_mode=WAL`, and `init_db()` acquires `BEGIN IMMEDIATE` on SQLite (or `GET_LOCK('pragatishala_init_db', 30)` on MySQL) before running idempotent `create_all` and `SCHEMA_UPGRADES` ([ADR 0008](adr/0008-startup-schema-upgrades.md)).
 
 ## Frontend
 
@@ -78,7 +78,7 @@ Routes cover public paths (`/`, `/login`, `/register`, `/forgot-password`, `/res
 
 1. [Backend stack: Python 3.13 and FastAPI, managed with uv](adr/0001-backend-stack.md)
 2. [Authentication: HttpOnly cookies, CSRF, Argon2id, account recovery](adr/0002-authentication.md)
-3. [Database: create_all now, Alembic later](adr/0003-database-migrations.md)
+3. [Database: Alembic for production, create_all for local SQLite](adr/0003-database-migrations.md)
 4. [Realtime: SSE bus with optional Redis pub/sub](adr/0004-realtime.md)
 5. [AI: provider-agnostic clients with deterministic offline fallback](adr/0005-ai-fallback.md)
 6. [JWT signing secret policy: placeholders and entropy rejected](adr/0006-jwt-secret-policy.md)

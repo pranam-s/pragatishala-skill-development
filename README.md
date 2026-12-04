@@ -57,6 +57,21 @@ npm run dev                            # http://127.0.0.1:5173
 
 The Vite dev server proxies `/api/*` requests to `http://127.0.0.1:8000`. For separate-origin builds, configure `VITE_API_BASE_URL` (see `frontend/.env.example`) and the reverse-proxy posture in [docs/deployment.md](docs/deployment.md).
 
+### 3. Or run the full stack with Docker Compose
+
+```bash
+cp .env.docker.example .env
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Replace `PRAGATISHALA_JWT_SECRET_KEY` in `.env` with the generated secret, then start MySQL 8.4, Redis 7, FastAPI, and the nginx SPA proxy on `http://localhost:8080`:
+
+```bash
+docker compose --env-file .env up --build
+```
+
+The backend container runs `alembic upgrade head` before starting `uvicorn` workers against MySQL and Redis.
+
 ## Configuration
 
 | Variable | Purpose | Default |
@@ -81,13 +96,14 @@ Every interactive route stays keyboard-operable and screen-reader friendly. Inpu
 Run backend checks from `backend/`:
 
 ```bash
-uv run ruff check app tests && uv run ruff format --check app tests
+uv run ruff check app tests migrations tests_mysql && uv run ruff format --check app tests migrations tests_mysql
 uv run mypy
 uv run deptry . && uv run vulture app --min-confidence 80
 PRAGATISHALA_JWT_SECRET_KEY=ci-secret-0123456789abcdef-ci-secret uv run pytest
+uv run alembic check
 ```
 
-The test suite includes Hypothesis property checks (`backend/tests/test_properties.py`) covering JWT round-trips, readiness bounds, sentence-scope isolation, fenced-JSON parsing, and role-normalization idempotence. On Linux or WSL, optional mutation testing runs with `mutmut` 3.x (`uv add --group mutation "mutmut>=3.7.0" && uv run --group mutation mutmut run`).
+The test suite includes Hypothesis property checks (`backend/tests/test_properties.py`) covering JWT round-trips, readiness bounds, sentence-scope isolation, fenced-JSON parsing, and role-normalization idempotence, plus Alembic baseline verification (`backend/tests/test_migrations.py`). Mutation testing runs via `mutmut` 3.x (`uv run --group mutation mutmut run`), and live MySQL 8.4 integration tests (`backend/tests_mysql/test_mysql_integration.py`) run in CI when `PRAGATISHALA_TEST_MYSQL_URL` is configured.
 
 Run frontend checks from `frontend/`:
 
@@ -118,7 +134,9 @@ backend/
     security.py  # Argon2id hashing (worker-thread offloaded) and JWT encoding/decoding
     services.py  # domain logic, ownership checks, token rotation/revocation, event dispatch
     events.py    # bounded per-user SSE buses (in-process and Redis pub/sub)
-  tests/         # unit, API integration, and Hypothesis property tests
+  migrations/  # Alembic async environment and 0001_initial_schema baseline
+  tests/       # unit, migration, API integration, and Hypothesis property tests
+  tests_mysql/ # live MySQL 8.4 integration suite (executed in CI)
 frontend/
   src/
     api/         # typed fetch client with single-retry refresh and SSE subscriber
@@ -127,6 +145,8 @@ frontend/
     utils/       # date/key helpers, shared validation patterns, safe redirect check
     theme.ts     # warm editorial Chakra UI v3 system tokens
   e2e/           # Playwright + @axe-core/playwright WCAG 2.1 AA tests
+docker-compose.yml
+.env.docker.example
 docs/            # architecture, design, PRD, ADRs, deployment, style guide, limitations, roadmap, screenshots
 ```
 
