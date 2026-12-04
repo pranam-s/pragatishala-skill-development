@@ -24,6 +24,8 @@ def test_defaults() -> None:
     settings = Settings(**VALID)
     assert settings.app_name == "PragatiShala API"
     assert settings.database_url.startswith("sqlite+aiosqlite")
+    assert settings.redis_url is None
+    assert settings.redis_key_prefix == "pragatishala"
     assert settings.jwt_algorithm == "HS256"
     assert settings.access_token_expire_minutes == 30
     assert settings.refresh_token_expire_minutes == 7 * 24 * 60
@@ -192,3 +194,33 @@ def test_cookie_samesite_none_requires_secure() -> None:
     settings = Settings(**VALID, cookie_samesite="none", cookie_secure=True)
     assert settings.cookie_samesite == "none"
     assert settings.cookie_secure is True
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "redis://127.0.0.1:6379/0",
+        "rediss://:secret@cache.example.com:6380/2",
+    ],
+)
+def test_valid_redis_url_accepted(url: str) -> None:
+    settings = Settings(**VALID, redis_url=url)
+    assert settings.redis_url == url
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_blank_redis_url_coerced_to_none(blank: str) -> None:
+    settings = Settings(**VALID, redis_url=blank)
+    assert settings.redis_url is None
+
+
+@pytest.mark.parametrize("bad_url", ["http://localhost:6379", "redis://", "localhost:6379"])
+def test_invalid_redis_url_rejected(bad_url: str) -> None:
+    with pytest.raises(ValidationError, match="redis:// or rediss://"):
+        Settings(**VALID, redis_url=bad_url)
+
+
+def test_redis_key_prefix_validation() -> None:
+    assert Settings(**VALID, redis_key_prefix="  custom  ").redis_key_prefix == "custom"
+    with pytest.raises(ValidationError, match="redis_key_prefix must not be empty"):
+        Settings(**VALID, redis_key_prefix="   ")

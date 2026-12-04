@@ -7,8 +7,10 @@ Run locally with::
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import cast
 
 import httpx
+import redis.asyncio as aioredis
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.datastructures import MutableHeaders
@@ -20,10 +22,13 @@ from app.ai.provider import build_provider
 from app.config import get_settings
 from app.database import dispose_engine, init_db
 from app.email import build_email_sender
+from app.events import EventBus, EventBusProtocol, RedisEventBus
 from app.ratelimit import (
     AUTH_BUCKET,
     GENERATION_BUCKET,
+    RateLimiter,
     RateLimitMiddleware,
+    RedisSlidingWindowLimiter,
     SlidingWindowLimiter,
 )
 from app.routers import assessments, auth, events, health, learning_paths, market, resumes, users
@@ -65,16 +70,50 @@ class SecurityHeadersMiddleware:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Start up: configure the AI engine and create tables; dispose on shutdown."""
+    """Start up: configure engines, optional Redis scaling, and DB; dispose on shutdown."""
     settings = get_settings()
     http_client = httpx.AsyncClient(timeout=settings.ai_timeout_seconds)
+    redis_client: aioredis.Redis | None = None
+    event_bus: EventBusProtocol | None = None
+    prev_rate_limiter = getattr(app.state, "rate_limiter", None)
+    prev_refresh_limiter = getattr(app.state, "refresh_limiter", None)
+    has_prev_event_bus = hasattr(app.state, "event_bus")
+    prev_event_bus = getattr(app.state, "event_bus", None)
     try:
         app.state.http_client = http_client
         app.state.skill_engine = SkillEngine(build_provider(settings, client=http_client))
         app.state.email_sender = build_email_sender(settings)
+        if settings.redis_url is not None:
+            redis_client = aioredis.from_url(settings.redis_url, decode_responses=True)
+            app.state.redis_client = redis_client
+            event_bus = RedisEventBus(redis_client, key_prefix=settings.redis_key_prefix)
+            app.state.rate_limiter = RedisSlidingWindowLimiter(
+                redis_client, key_prefix=settings.redis_key_prefix
+            )
+            app.state.refresh_limiter = RedisSlidingWindowLimiter(
+                redis_client, key_prefix=settings.redis_key_prefix
+            )
+        else:
+            event_bus = EventBus()
+        app.state.event_bus = event_bus
+        await event_bus.start()
         await init_db()
         yield
     finally:
+        if prev_rate_limiter is not None:
+            app.state.rate_limiter = prev_rate_limiter
+        if prev_refresh_limiter is not None:
+            app.state.refresh_limiter = prev_refresh_limiter
+        if has_prev_event_bus:
+            app.state.event_bus = prev_event_bus
+        elif hasattr(app.state, "event_bus"):
+            delattr(app.state, "event_bus")
+        if hasattr(app.state, "redis_client"):
+            delattr(app.state, "redis_client")
+        if event_bus is not None:
+            await event_bus.aclose()
+        if redis_client is not None:
+            await redis_client.aclose()
         await http_client.aclose()
         await dispose_engine()
 
@@ -107,7 +146,7 @@ def create_app() -> FastAPI:
     app.state.refresh_limiter = SlidingWindowLimiter()
     app.add_middleware(
         RateLimitMiddleware,
-        limiter=app.state.rate_limiter,
+        limiter=lambda: cast(RateLimiter, app.state.rate_limiter),
         limits=_rate_limits,
     )
     app.add_middleware(
