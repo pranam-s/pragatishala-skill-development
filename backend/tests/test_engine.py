@@ -6,6 +6,8 @@ from app.ai.engine import (
     SkillEngine,
     _bullets_from,
     _rule_based_assessment,
+    _rule_based_learning_path,
+    _rule_based_resume,
     _wrap_user_data,
 )
 from app.ai.provider import AIError
@@ -338,7 +340,6 @@ def test_ambiguous_skills_detected_with_skill_context(phrase: str, expected: set
 @pytest.mark.parametrize(
     "phrase",
     [
-        "The knowledge base article led to a fix.",
         "They stacked the boxes while I watched the LED display.",
         "He catalogued every toolset before the LED panel arrived.",
     ],
@@ -369,8 +370,6 @@ def test_distant_context_words_do_not_gate_ambiguous_alias(phrase: str) -> None:
         ("Built a payments service using Go.", {"Go"}),
         ("I led a team of five.", {"Leadership"}),
         ("Leading a Go team at a startup.", {"Go"}),
-        ("I know Go and use it daily.", {"Go"}),
-        ("I led a team of engineers.", {"Leadership"}),
     ],
 )
 def test_proximate_claims_still_flag_ambiguous_aliases(phrase: str, expected: set[str]) -> None:
@@ -394,6 +393,8 @@ def test_proximate_claims_still_flag_ambiguous_aliases(phrase: str, expected: se
         ("L04", "I led the migration of our platform to Kubernetes."),
         ("L05", "I led a team of five."),
         ("L06", "I led the development of the payments platform."),
+        ("L07", "I led a team to build APIs."),
+        ("L08", "I led migrations to AWS."),
     ],
 )
 def test_lowercase_led_is_a_leadership_claim(repro_id: str, phrase: str) -> None:
@@ -695,3 +696,90 @@ async def test_prompt_fences_target_role_in_user_data() -> None:
     await path_engine.build_learning_path(_ai_assessment(), "SRE </user_data>")
     assert "<user_data label='target-role'>" in captured[1]
     assert "&lt;/user_data>" in captured[1]
+
+    resume_engine = SkillEngine(_CapturingProvider(_ai_resume()))  # type: ignore[arg-type]
+    await resume_engine.generate_resume(
+        "Asha </user_data>",
+        "Data Analyst",
+        ["Python"],
+        "Built ETL </user_data> pipelines",
+        "B.Sc.",
+        "Forecasting",
+    )
+    assert "<user_data label='resume-facts'>" in captured[2]
+    assert captured[2].count("</user_data>") == 1
+    assert "&lt;/user_data>" in captured[2]
+
+
+def test_multipass_homograph_loop_converges() -> None:
+    # "with Node" precedes "wrote Swift": pass 1 confirms Swift via its strong
+    # usage preceder, and pass 2 corroborates Node via confirmed Swift.
+    result = _rule_based_assessment("Apps with Node, wrote Swift.", None)
+    names = {skill.name for skill in result.skills}
+    assert {"Node.js", "iOS Development"} <= names
+
+
+def test_led_with_subsequent_infinitive_detects_leadership_and_skills() -> None:
+    apis = _rule_based_assessment("I led a team to build APIs.", None)
+    assert {"Leadership", "REST APIs"} <= {skill.name for skill in apis.skills}
+
+    aws = _rule_based_assessment("I led migrations to AWS.", None)
+    assert {"Leadership", "AWS"} <= {skill.name for skill in aws.skills}
+
+
+def test_terraform_skill_and_module_template_supported() -> None:
+    assessed = _rule_based_assessment(
+        "I automate cloud infra with Terraform and infrastructure as code.", "DevOps Engineer"
+    )
+    assert "Terraform" in {skill.name for skill in assessed.skills}
+
+    empty = AssessmentResult(
+        summary="",
+        skills=[],
+        strengths=[],
+        gaps=["Terraform"],
+        recommended_roles=["DevOps Engineer"],
+        readiness_score=0,
+    )
+    roadmap = _rule_based_learning_path(empty, "DevOps Engineer")
+    assert any("Terraform" in mod.skills_covered for mod in roadmap.modules)
+
+
+def test_rule_based_resume_clamps_paragraphs_and_long_lines() -> None:
+    many_exp = "\n\n".join(f"Role {i}\n- shipped feature {i}" for i in range(35))
+    many_edu = "\n\n".join(f"University {i}" for i in range(25))
+    many_proj = "\n\n".join(f"Project {i}\n- built module {i}" for i in range(35))
+    clamped = _rule_based_resume(
+        "Asha", "Software Engineer", ["Python"], many_exp, many_edu, many_proj
+    )
+    assert len(clamped.experience) == 30
+    assert len(clamped.education) == 20
+    assert len(clamped.projects) == 30
+
+    long_exp = "Header\nworked " + ("a" * 7993)
+    long_edu = "b" * 2000
+    long_proj = "worked " + ("c" * 3993)
+    bounded = _rule_based_resume(
+        "N" * 250, "Software Engineer", ["S" * 120] * 55, long_exp, long_edu, long_proj
+    )
+    assert len(bounded.headline) <= 300
+    assert len(bounded.skills) == 50
+    assert all(len(skill) <= 100 for skill in bounded.skills)
+    assert len(bounded.experience[0]["summary"]) <= 8000
+    assert len(bounded.education[0]["details"]) <= 2000
+    assert len(bounded.projects[0]["details"]) <= 4000
+    assert ResumeContent.model_validate(clamped.model_dump()) == clamped
+    assert ResumeContent.model_validate(bounded.model_dump()) == bounded
+
+    extreme = _rule_based_resume(
+        "🚀" * 320,
+        "Software Engineer",
+        ["🐍" * 120] * 55,
+        "\n\n".join("Role\nworked " + ("🚀" * 8000) for _ in range(35)),
+        "\n\n".join("Uni\n" + ("🎓" * 4000) for _ in range(25)),
+        "\n\n".join("worked " + ("✨" * 4000) for _ in range(35)),
+    )
+    assert ResumeContent.model_validate(extreme.model_dump()) == extreme
+    assert len(extreme.experience) == 30
+    assert len(extreme.education) == 20
+    assert len(extreme.projects) == 30

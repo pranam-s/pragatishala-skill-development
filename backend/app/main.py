@@ -102,6 +102,7 @@ def create_app() -> FastAPI:
     # Rate limiting sits inside CORS so 429 responses still carry CORS
     # headers and the SPA can surface the detail message.
     app.state.rate_limiter = SlidingWindowLimiter()
+    app.state.refresh_limiter = SlidingWindowLimiter()
     app.add_middleware(
         RateLimitMiddleware,
         limiter=app.state.rate_limiter,

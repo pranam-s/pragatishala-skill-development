@@ -89,6 +89,7 @@ printf '%s' "$SSE_META" | grep -q "^200 text/event-stream" || fail "SSE stream (
 
 echo "   live event received while streaming"
 SSE_FILE="$(mktemp)"
+trap 'rm -f "$SSE_FILE"' EXIT
 curl -s -N -m 4 -H "$AUTH" "$BASE/events" >"$SSE_FILE" || true &
 SSE_PID=$!
 sleep 1
