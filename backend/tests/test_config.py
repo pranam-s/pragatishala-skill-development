@@ -69,9 +69,25 @@ def test_decorated_placeholder_rejected() -> None:
 
 
 def test_random_32_byte_secrets_accepted() -> None:
-    for generated in (secrets.token_urlsafe(32), secrets.token_hex(32), secrets.token_hex(16)):
+    for generated in (secrets.token_urlsafe(32), secrets.token_hex(32), secrets.token_urlsafe(24)):
         settings = Settings(jwt_secret_key=generated)
         assert isinstance(settings.jwt_secret_key, SecretStr)
+
+
+def test_distinct_chars_threshold_boundary() -> None:
+    # 11 distinct chars, >= 32 bytes, Shannon entropy > 3.0 bits/char: only the
+    # distinct-char floor (_MIN_SECRET_DISTINCT_CHARS = 12) rejects it.
+    eleven = "0123456789a" * 3
+    with pytest.raises(ValidationError, match="too few distinct characters"):
+        Settings(jwt_secret_key=eleven)
+
+    twelve = "0123456789ab" * 3
+    settings = Settings(jwt_secret_key=twelve)
+    assert isinstance(settings.jwt_secret_key, SecretStr)
+
+    exact_32 = ("0123456789ab" * 2) + "01234567"
+    assert len(exact_32.encode()) == 32
+    assert isinstance(Settings(jwt_secret_key=exact_32).jwt_secret_key, SecretStr)
 
 
 @pytest.mark.parametrize(

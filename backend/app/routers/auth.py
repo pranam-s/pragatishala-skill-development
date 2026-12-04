@@ -3,9 +3,9 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Response, status
-from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from fastapi.security import OAuth2PasswordRequestForm
 
-from app.deps import CurrentUser, SessionDep
+from app.deps import CurrentUser, OptionalOAuth2Bearer, SessionDep
 from app.schemas import LogoutRequest, RefreshRequest, RegisterRequest, TokenPair, UserRead
 from app.services import (
     AlreadyRegisteredError,
@@ -18,8 +18,6 @@ from app.services import (
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-
-_oauth2_optional = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 
 
 @router.post("/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
@@ -64,7 +62,7 @@ async def refresh(payload: RefreshRequest, session: SessionDep) -> TokenPair:
 async def logout(
     session: SessionDep,
     payload: Annotated[LogoutRequest | None, Body()] = None,
-    token: Annotated[str | None, Depends(_oauth2_optional)] = None,
+    token: OptionalOAuth2Bearer = None,
 ) -> Response:
     """Revoke the supplied refresh token or all active tokens for the user."""
     await logout_tokens(

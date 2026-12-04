@@ -6,8 +6,8 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import StringConstraints
 
 from app.config import get_settings
-from app.deps import CurrentUser, EngineDep, SessionDep
-from app.ratelimit import SlidingWindowLimiter, refund_current_request
+from app.deps import CurrentUser, EngineDep, RefreshLimiterDep, SessionDep
+from app.ratelimit import SlidingWindowLimiter, blocked_retry_after, refund_current_request
 from app.schemas import MarketInsightsRead
 from app.services import get_market_insights
 
@@ -24,6 +24,7 @@ async def insights(
     current_user: CurrentUser,
     session: SessionDep,
     engine: EngineDep,
+    refresh_limiter: RefreshLimiterDep,
     role: Annotated[
         str,
         StringConstraints(strip_whitespace=True, min_length=2, max_length=120),
@@ -42,10 +43,10 @@ async def insights(
     disables it) so the cache keeps bounding LLM spend.
     """
     if refresh:
-        _check_refresh_budget(request, current_user.id)
+        _check_refresh_budget(refresh_limiter, current_user.id)
 
     def enforce_generation_limit_on_miss() -> None:
-        retry_after = getattr(request.state, "_rate_limit_blocked_retry_after", None)
+        retry_after = blocked_retry_after(request)
         if retry_after is not None:
             raise HTTPException(
                 status_code=429,
@@ -72,11 +73,10 @@ async def insights(
     )
 
 
-def _check_refresh_budget(request: Request, user_id: int) -> None:
+def _check_refresh_budget(limiter: SlidingWindowLimiter, user_id: int) -> None:
     budget = get_settings().market_refresh_per_hour
     if budget <= 0:
         raise HTTPException(status_code=403, detail="Market refresh is disabled on this deployment")
-    limiter: SlidingWindowLimiter = request.app.state.rate_limiter
     allowed, retry_after = limiter.check(
         f"market-refresh:{user_id}", budget, window=_REFRESH_WINDOW_SECONDS
     )

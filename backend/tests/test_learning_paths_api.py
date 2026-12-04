@@ -19,11 +19,23 @@ async def test_generate_requires_auth_and_assessment(client) -> None:
 
 async def test_generate_from_latest_assessment(client) -> None:
     headers = await login_headers(client)
-    await client.post("/api/v1/assessments", headers=headers, json={"input_text": NARRATIVE})
+    first = (
+        await client.post("/api/v1/assessments", headers=headers, json={"input_text": NARRATIVE})
+    ).json()
+    second = (
+        await client.post(
+            "/api/v1/assessments",
+            headers=headers,
+            json={"input_text": "I use Python, SQL, Docker, Kubernetes, and AWS in production."},
+        )
+    ).json()
+    assert second["id"] > first["id"]
 
     response = await client.post("/api/v1/learning-paths/generate", headers=headers, json={})
     assert response.status_code == 201
-    content = response.json()["content"]
+    body = response.json()
+    assert body["assessment_id"] == second["id"]
+    content = body["content"]
     assert content["modules"]
     assert content["total_estimated_hours"] > 0
     assert content["next_steps"]
