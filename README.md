@@ -69,7 +69,7 @@ The Vite dev server proxies `/api/*` requests to `http://127.0.0.1:8000`. For se
 | `PRAGATISHALA_CORS_ORIGINS` | Allowed frontend origins for browser builds | Dev origins |
 | `PRAGATISHALA_DEBUG` | Exposes `/api/docs`, `/api/openapi.json`, and detailed `/healthz` | `false` |
 
-Rate-limit defaults, token lifetimes, and hourly market-refresh caps live in `backend/.env.example`.
+Cookie, CSRF, SMTP email, rate-limit, token-lifetime, and hourly market-refresh settings live in `backend/.env.example`.
 
 ## Accessibility
 
@@ -109,8 +109,9 @@ backend/
     main.py      # FastAPI factory, SecurityHeadersMiddleware, CORS, RateLimitMiddleware, lifespan
     config.py    # PRAGATISHALA_* settings and startup secret validators
     database.py  # async SQLAlchemy engine, SQLite PRAGMAs, startup schema upgrades
-    deps.py      # Annotated dependency aliases
-    models.py    # ORM tables (User, RefreshToken, Assessment, LearningPath, Resume, MarketReport)
+    deps.py      # Annotated dependency aliases and cookie/CSRF auth extractors
+    email.py     # EmailSender abstraction (console, noop, SMTP)
+    models.py    # ORM tables (User, RefreshToken, AccountActionToken, Assessment, LearningPath, Resume, MarketReport)
     ratelimit.py # in-process ASGI sliding-window rate limiter
     schemas.py   # Pydantic request and response contracts
     security.py  # Argon2id hashing (worker-thread offloaded) and JWT encoding/decoding

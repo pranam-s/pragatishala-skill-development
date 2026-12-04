@@ -1,5 +1,7 @@
-"""Password hashing and JWT creation/validation."""
+"""Password hashing, JWT creation/validation, and action/CSRF token helpers."""
 
+import hashlib
+import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -167,3 +169,18 @@ def decode_token_claims(token: str, expected_type: _token_types) -> DecodedToken
 def decode_token(token: str, expected_type: _token_types) -> str:
     """Validate *token* and return its subject."""
     return decode_token_claims(token, expected_type).subject
+
+
+def generate_action_token() -> str:
+    """Generate a URL-safe random token for email verification or password reset."""
+    return secrets.token_urlsafe(32)
+
+
+def hash_action_token(token: str) -> str:
+    """Return the SHA-256 hex digest of an account-action token."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def generate_csrf_token() -> str:
+    """Generate a URL-safe random double-submit CSRF token."""
+    return secrets.token_urlsafe(32)

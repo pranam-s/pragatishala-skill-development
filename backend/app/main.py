@@ -19,6 +19,7 @@ from app.ai.engine import SkillEngine
 from app.ai.provider import build_provider
 from app.config import get_settings
 from app.database import dispose_engine, init_db
+from app.email import build_email_sender
 from app.ratelimit import (
     AUTH_BUCKET,
     GENERATION_BUCKET,
@@ -70,6 +71,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         app.state.http_client = http_client
         app.state.skill_engine = SkillEngine(build_provider(settings, client=http_client))
+        app.state.email_sender = build_email_sender(settings)
         await init_db()
         yield
     finally:

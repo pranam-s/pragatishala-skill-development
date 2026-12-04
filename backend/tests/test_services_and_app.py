@@ -11,7 +11,8 @@ from app.ai.engine import RULE_BASED, SkillEngine
 from app.ai.provider import AIError
 from app.config import get_settings
 from app.database import get_session_factory
-from app.deps import get_user_by_email
+from app.deps import get_email_sender, get_user_by_email
+from app.email import ConsoleEmailSender, EmailMessage
 from app.events import EventBus
 from app.main import API_PREFIX, app, create_app
 from app.models import Assessment, LearningPath, MarketReport, Resume, User
@@ -27,6 +28,7 @@ from app.schemas import (
 from app.security import _DUMMY_HASH
 from app.services import (
     AlreadyRegisteredError,
+    InvalidActionTokenError,
     InvalidCredentialsError,
     _aware,
     apply_profile_update,
@@ -38,11 +40,16 @@ from app.services import (
     list_learning_paths,
     list_resumes,
     register_user,
+    request_email_verification,
+    request_password_reset,
+    reset_password_with_token,
     run_assessment,
+    verify_email_token,
 )
 from argon2 import PasswordHasher
 from fastapi import FastAPI
 from sqlalchemy import delete, select
+from starlette.requests import Request
 
 from tests.conftest import TEST_SECRET, login_headers
 
@@ -235,9 +242,60 @@ def test_aware_normalizes_naive_datetimes() -> None:
 async def test_lifespan_configures_engine_and_tables() -> None:
     async with app.router.lifespan_context(app):
         assert isinstance(app.state.skill_engine, SkillEngine)
+        assert isinstance(app.state.email_sender, ConsoleEmailSender)
         assert app.state.skill_engine.provider_name == RULE_BASED
         assert not app.state.http_client.is_closed
     assert app.state.http_client.is_closed
+
+
+def test_get_email_sender_falls_back_when_state_uninitialized() -> None:
+    fresh = FastAPI()
+    req = Request({"type": "http", "method": "GET", "path": "/", "headers": [], "app": fresh})
+    assert isinstance(get_email_sender(req), ConsoleEmailSender)
+
+
+async def test_email_dispatch_errors_do_not_break_recovery_endpoints(
+    initialized_db: None,
+) -> None:
+    del initialized_db
+
+    class _FailingSender:
+        async def send(self, message: EmailMessage) -> None:
+            del message
+            raise OSError("smtp unreachable")
+
+    factory = get_session_factory()
+    async with factory() as session:
+        await register_user(
+            session, RegisterRequest(email="failmail@example.com", password="super-secret-pass-123")
+        )
+        await request_email_verification(session, _FailingSender(), email="failmail@example.com")
+        await request_password_reset(session, _FailingSender(), "failmail@example.com")
+
+
+async def test_action_token_consumption_rejects_missing_user(
+    initialized_db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del initialized_db
+    factory = get_session_factory()
+    async with factory() as session:
+        user = await register_user(
+            session, RegisterRequest(email="ghost@example.com", password="super-secret-pass-123")
+        )
+        from app.services import _create_action_token
+
+        v_tok = await _create_action_token(session, user.id, "verify_email", 10)
+        r_tok = await _create_action_token(session, user.id, "reset_password", 10)
+
+        monkeypatch.setattr(session, "get", lambda *_a, **_kw: _async_none())
+        with pytest.raises(InvalidActionTokenError):
+            await verify_email_token(session, v_tok)
+        with pytest.raises(InvalidActionTokenError):
+            await reset_password_with_token(session, r_tok, "new-secret-pass-123")
+
+
+async def _async_none() -> None:
+    return None
 
 
 async def test_lifespan_closes_http_client_on_startup_failure(

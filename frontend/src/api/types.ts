@@ -4,9 +4,18 @@ export interface User {
   id: number;
   email: string;
   full_name: string;
+  email_verified: boolean;
   target_role: string | null;
   experience_level: string | null;
   created_at: string;
+}
+
+export interface CsrfTokenResponse {
+  csrf_token: string;
+}
+
+export interface MessageResponse {
+  message: string;
 }
 
 export interface TokenPair {

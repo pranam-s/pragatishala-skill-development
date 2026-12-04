@@ -10,9 +10,9 @@ Every environment variable is prefixed with ``PRAGATISHALA_`` (for example
 import math
 from collections import Counter
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import SecretStr, field_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Secrets that are publicly known (committed examples, framework defaults).
@@ -67,6 +67,28 @@ class Settings(BaseSettings):
     jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
     access_token_expire_minutes: int = 30
     refresh_token_expire_minutes: int = 7 * 24 * 60
+
+    # --- Cookies & CSRF ---
+    cookie_secure: bool = False
+    cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    cookie_domain: str | None = None
+    access_cookie_name: str = "pragatishala_access"
+    refresh_cookie_name: str = "pragatishala_refresh"
+    csrf_cookie_name: str = "pragatishala_csrf"
+    csrf_header_name: str = "X-CSRF-Token"
+
+    # --- Email & account recovery ---
+    email_provider: Literal["console", "noop", "smtp"] = "console"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: SecretStr | None = None
+    smtp_from_email: str = "noreply@pragatishala.local"
+    smtp_use_tls: bool = True
+    frontend_base_url: str = "http://127.0.0.1:5173"
+    require_email_verification: bool = False
+    verification_token_expire_minutes: int = 24 * 60
+    reset_token_expire_minutes: int = 60
 
     # --- CORS ---
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
@@ -171,11 +193,24 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         return value
 
-    @field_validator("access_token_expire_minutes", "refresh_token_expire_minutes")
+    @field_validator(
+        "access_token_expire_minutes",
+        "refresh_token_expire_minutes",
+        "verification_token_expire_minutes",
+        "reset_token_expire_minutes",
+    )
     @classmethod
     def _positive_ttl(cls, value: int) -> int:
         if value <= 0:
             msg = "token expiry must be positive"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("smtp_port")
+    @classmethod
+    def _valid_smtp_port(cls, value: int) -> int:
+        if not 1 <= value <= 65535:
+            msg = "smtp_port must be between 1 and 65535"
             raise ValueError(msg)
         return value
 
@@ -186,6 +221,13 @@ class Settings(BaseSettings):
             msg = "market settings must be zero or positive"
             raise ValueError(msg)
         return value
+
+    @model_validator(mode="after")
+    def _validate_cookie_samesite_secure(self) -> Self:
+        if self.cookie_samesite == "none" and not self.cookie_secure:
+            msg = "cookie_secure must be True when cookie_samesite='none'"
+            raise ValueError(msg)
+        return self
 
 
 @lru_cache

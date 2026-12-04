@@ -1,35 +1,24 @@
 /**
- * Authentication context: session bootstrap, login, registration, logout.
- *
- * Tokens live in localStorage. This keeps sessions alive across reloads for a
- * local-first SPA; the trade-off (readable by JS in the page) is accepted for
- * this MVP because the API is same-machine in development. Documented in
- * docs/adr/0002-authentication.md.
+ * Authentication context: cookie-backed session bootstrap, login, registration,
+ * profile updates, session refresh, and logout.
  */
 
 import type { ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { RegisterPayload } from "../api/client";
-import {
-  ApiError,
-  api,
-  clearTokens,
-  getAccessToken,
-  getRefreshToken,
-  onAuthCleared,
-  setTokens,
-} from "../api/client";
+import { api, clearSession, onAuthCleared } from "../api/client";
 import type { User } from "../api/types";
 
 interface AuthState {
   user: User | null;
-  /** True until the stored token (if any) has been checked once. */
+  /** True until the server cookie session has been checked once. */
   initializing: boolean;
   login: (email: string, password: string) => Promise<User>;
   register: (payload: RegisterPayload) => Promise<User>;
   updateProfile: (
     payload: Partial<Pick<User, "full_name" | "target_role" | "experience_level">>,
   ) => Promise<User>;
+  refreshUser: () => Promise<User | null>;
   logout: () => Promise<void>;
 }
 
@@ -48,21 +37,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     async function bootstrap() {
-      if (!getAccessToken() && !getRefreshToken()) {
-        if (!cancelled) setInitializing(false);
-        return;
-      }
       try {
         const me = await api.me();
         if (!cancelled) setUser(me);
-      } catch (cause) {
-        if (
-          !cancelled &&
-          cause instanceof ApiError &&
-          (cause.status === 401 || cause.status === 403)
-        ) {
-          clearTokens();
-        }
+      } catch {
+        if (!cancelled) setUser(null);
       } finally {
         if (!cancelled) setInitializing(false);
       }
@@ -74,14 +53,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {
-    const tokens = await api.login(email, password);
-    setTokens(tokens);
+    await api.login(email, password);
     try {
       const me = await api.me();
       setUser(me);
       return me;
     } catch (cause) {
-      clearTokens();
+      clearSession();
       throw cause;
     }
   }, []);
@@ -89,14 +67,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const register = useCallback(async (payload: RegisterPayload) => {
     const created = await api.register(payload);
     // Log the freshly created user in so they land on their dashboard.
-    const tokens = await api.login(payload.email, payload.password);
-    setTokens(tokens);
+    await api.login(payload.email, payload.password);
     try {
       const me = await api.me();
       setUser(me);
       return created;
     } catch (cause) {
-      clearTokens();
+      clearSession();
       throw cause;
     }
   }, []);
@@ -110,23 +87,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const logout = useCallback(async () => {
-    const refreshToken = getRefreshToken();
+  const refreshUser = useCallback(async () => {
     try {
-      if (getAccessToken() || refreshToken) {
-        await api.logout(refreshToken);
-      }
+      const me = await api.me();
+      setUser(me);
+      return me;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const logout = useCallback(async () => {
+    try {
+      await api.logout();
     } catch {
       // Best-effort server revocation; always clear local session state.
     } finally {
-      clearTokens();
+      clearSession();
       setUser(null);
     }
   }, []);
 
   const value = useMemo<AuthState>(
-    () => ({ user, initializing, login, register, updateProfile, logout }),
-    [user, initializing, login, register, updateProfile, logout],
+    () => ({ user, initializing, login, register, updateProfile, refreshUser, logout }),
+    [user, initializing, login, register, updateProfile, refreshUser, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -10,11 +10,14 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, 
 # --------------------------------------------------------------------------
 
 
+NewPassword = Annotated[str, Field(min_length=8, max_length=128)]
+
+
 class RegisterRequest(BaseModel):
     """Payload for user registration."""
 
     email: EmailStr
-    password: str = Field(min_length=8, max_length=128)
+    password: NewPassword
     full_name: str = Field(default="", max_length=200)
     target_role: str | None = Field(default=None, max_length=120)
     experience_level: Literal["fresher", "student", "junior", "mid", "senior"] | None = None
@@ -28,6 +31,7 @@ class UserRead(BaseModel):
     id: int
     email: EmailStr
     full_name: str
+    email_verified: bool
     target_role: str | None
     experience_level: str | None
     created_at: datetime
@@ -43,15 +47,52 @@ class TokenPair(BaseModel):
 
 
 class RefreshRequest(BaseModel):
-    """Payload for the refresh endpoint."""
+    """Optional payload for the refresh endpoint (cookie fallback supported)."""
 
-    refresh_token: str
+    refresh_token: str | None = None
 
 
 class LogoutRequest(BaseModel):
     """Optional payload for the logout endpoint."""
 
     refresh_token: str | None = None
+
+
+class CsrfTokenResponse(BaseModel):
+    """Double-submit CSRF token payload."""
+
+    csrf_token: str
+
+
+class MessageResponse(BaseModel):
+    """Generic status message response."""
+
+    message: str
+
+
+class VerifyEmailRequestRequest(BaseModel):
+    """Optional email payload to request an account verification email."""
+
+    email: EmailStr | None = None
+
+
+class VerifyEmailConfirmRequest(BaseModel):
+    """Payload to verify an email address using a single-use token."""
+
+    token: str = Field(min_length=1, max_length=512)
+
+
+class ForgotPasswordRequest(BaseModel):
+    """Payload to initiate a password reset email."""
+
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    """Payload to complete a password reset using a single-use token."""
+
+    token: str = Field(min_length=1, max_length=512)
+    new_password: NewPassword
 
 
 # --------------------------------------------------------------------------

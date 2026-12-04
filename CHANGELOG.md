@@ -6,6 +6,9 @@ All notable changes to PragatiShala are documented here. Format follows [Keep a 
 
 ### Added
 
+- `HttpOnly` cookie session transport (`pragatishala_access`, `pragatishala_refresh`) paired with constant-time double-submit CSRF protection (`pragatishala_csrf` / `X-CSRF-Token`) and `GET /api/v1/auth/csrf`, with automatic client CSRF recovery and `Cookie` + `Bearer` dual support.
+- Single-use SHA-256-hashed `account_action_tokens` table, `users.email_verified` startup schema upgrade (`0003-users-email-verified`), and `EmailSender` abstraction (`console`, `noop`, `smtp` with header CR/LF validation).
+- Email verification (`POST /api/v1/auth/verify-email/request`, `POST /api/v1/auth/verify-email`) and password recovery (`POST /api/v1/auth/forgot-password`, `POST /api/v1/auth/reset-password`) endpoints plus `ForgotPasswordPage`, `ResetPasswordPage`, `VerifyEmailPage`, and profile verification controls.
 - Root `.gitattributes` enforcing LF line endings for text files and binary handling for `*.png` assets.
 - Component tests for `ActivityStatus` and `Footer`, plus expanded Vitest and Playwright E2E coverage for `/not-found`, `375x812` mobile keyboard navigation, `<title>` updates, `aria-invalid`, and live SSE state transitions.
 - `actions/cache@v5` caching for Playwright Chromium, `npm audit --audit-level=high`, and `pip-audit` checks in `.github/workflows/ci.yml`.
@@ -13,6 +16,7 @@ All notable changes to PragatiShala are documented here. Format follows [Keep a 
 
 ### Changed
 
+- Migrated frontend session management (`client.ts` and `AuthContext.tsx`) from `localStorage` tokens to `credentials: "include"` `HttpOnly` cookies with `X-CSRF-Token` headers.
 - Migrated `frontend/vite.config.ts` from `build.rollupOptions.output.manualChunks` to Vite 8 `build.rolldownOptions.output.codeSplitting`.
 - Replaced `react-router-dom` imports across `frontend/src/` with direct `react-router` v8 imports.
 - Standardized frontend styling on `theme.ts` semantic tokens (`brand.*`, `forest.*`) and shared email validation in `frontend/src/utils/validation.ts`.

@@ -53,13 +53,33 @@ def _create_legacy_market_reports(path: str) -> None:
     conn.close()
 
 
-async def _market_reports_columns() -> set[str]:
+def _create_legacy_users(path: str) -> None:
+    """Reproduce the pre-`email_verified` users table schema."""
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE users ("
+        "id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "
+        "email VARCHAR(320) NOT NULL UNIQUE, "
+        "hashed_password VARCHAR(255) NOT NULL, "
+        "full_name VARCHAR(200) NOT NULL DEFAULT '', "
+        "target_role VARCHAR(120), "
+        "experience_level VARCHAR(40), "
+        "created_at DATETIME, "
+        "updated_at DATETIME)"
+    )
+    conn.commit()
+    conn.close()
+
+
+async def _table_columns(table: str) -> set[str]:
     async with get_engine().connect() as conn:
         return await conn.run_sync(
-            lambda sync_conn: {
-                column["name"] for column in inspect(sync_conn).get_columns("market_reports")
-            }
+            lambda sync_conn: {column["name"] for column in inspect(sync_conn).get_columns(table)}
         )
+
+
+async def _market_reports_columns() -> set[str]:
+    return await _table_columns("market_reports")
 
 
 async def _applied_upgrade_versions() -> list[str]:
@@ -127,6 +147,7 @@ async def test_user_defaults(initialized_db: None) -> None:
         await session.commit()
         await session.refresh(user)
         assert user.full_name == ""
+        assert user.email_verified is False
         assert user.target_role is None
         assert user.created_at is not None
         assert user.updated_at is not None
@@ -140,13 +161,31 @@ async def test_init_db_upgrades_legacy_market_reports() -> None:
     await init_db()
     await init_db()  # second run: the recorded upgrade must not re-run
     assert "model_used" in await _market_reports_columns()
-    assert await _applied_upgrade_versions() == ["0002-market-reports-model-used"]
+    assert await _applied_upgrade_versions() == [
+        "0002-market-reports-model-used",
+        "0003-users-email-verified",
+    ]
+
+
+async def test_init_db_upgrades_legacy_users_email_verified() -> None:
+    _create_legacy_users(_database_path())
+    await init_db()
+    await init_db()
+    assert "email_verified" in await _table_columns("users")
+    assert await _applied_upgrade_versions() == [
+        "0002-market-reports-model-used",
+        "0003-users-email-verified",
+    ]
 
 
 async def test_fresh_database_is_stamped_without_alter() -> None:
     await init_db()
     assert "model_used" in await _market_reports_columns()  # create_all made it
-    assert await _applied_upgrade_versions() == ["0002-market-reports-model-used"]
+    assert "email_verified" in await _table_columns("users")
+    assert await _applied_upgrade_versions() == [
+        "0002-market-reports-model-used",
+        "0003-users-email-verified",
+    ]
 
 
 async def test_market_endpoint_works_on_a_pre_upgrade_database() -> None:
@@ -179,7 +218,10 @@ async def test_sqlite_pragmas_and_no_duplicate_indexes(initialized_db: None) -> 
 
 async def test_concurrent_init_db_is_safe() -> None:
     await asyncio.gather(init_db(), init_db())
-    assert await _applied_upgrade_versions() == ["0002-market-reports-model-used"]
+    assert await _applied_upgrade_versions() == [
+        "0002-market-reports-model-used",
+        "0003-users-email-verified",
+    ]
 
 
 def test_non_sqlite_build_engine_sets_pool_pre_ping(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -287,13 +329,20 @@ async def test_apply_schema_upgrades_tolerates_raced_duplicate_column_and_pk(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _create_legacy_market_reports(_database_path())
+    _create_legacy_users(_database_path())
     async with get_engine().begin() as conn:
         await conn.execute(text("ALTER TABLE market_reports ADD COLUMN model_used VARCHAR(120)"))
+        await conn.execute(
+            text("ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT 0")
+        )
         await conn.execute(
             text("CREATE TABLE IF NOT EXISTS schema_upgrades (version VARCHAR(64) PRIMARY KEY)")
         )
         await conn.execute(
             text("INSERT INTO schema_upgrades (version) VALUES ('0002-market-reports-model-used')")
+        )
+        await conn.execute(
+            text("INSERT INTO schema_upgrades (version) VALUES ('0003-users-email-verified')")
         )
 
     real_inspect = sqlalchemy.inspect
@@ -339,4 +388,7 @@ async def test_apply_schema_upgrades_tolerates_raced_duplicate_column_and_pk(
             _apply_schema_upgrades(sync_conn)
 
         await conn.run_sync(run_with_raced_insert)
-    assert await _applied_upgrade_versions() == ["0002-market-reports-model-used"]
+    assert await _applied_upgrade_versions() == [
+        "0002-market-reports-model-used",
+        "0003-users-email-verified",
+    ]
