@@ -1,13 +1,13 @@
 # PragatiShala frontend
 
-React 19, TypeScript 7.0.2, Vite 8, and Chakra UI v3 single-page app for PragatiShala.
+React 19, TypeScript 7.0.2, Vite 8, React Router 7 (`react-router`), and Chakra UI v3 single-page app for PragatiShala.
 
 ## Development
 
 Requires Node.js 26 LTS (`engines.node >= 26` in `package.json`). Start the FastAPI backend first as described in the repository root README, then start the Vite dev server:
 
 ```bash
-npm install
+npm ci
 npm run dev     # http://127.0.0.1:5173 (proxies /api/v1 to the FastAPI backend)
 ```
 

@@ -4,12 +4,28 @@ All notable changes to PragatiShala are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- Root `.gitattributes` enforcing LF line endings for text files and binary handling for `*.png` assets.
+- `ActivityStatus.test.tsx` and `Footer.test.tsx` (with `Footer.tsx` included in Vitest coverage), plus expanded Vitest and Playwright E2E coverage for `/not-found`, mobile `375x812` viewport checks, `<title>` assertions, `aria-invalid`, and live SSE updates.
+- `actions/cache@v5` caching for Playwright Chromium, `npm audit --audit-level=high`, and `pip-audit` steps in `.github/workflows/ci.yml`.
+
 ### Changed
 
+- Migrated `frontend/vite.config.ts` from deprecated `build.rollupOptions.output.manualChunks` to Vite 8 `build.rolldownOptions.output.codeSplitting`.
+- Replaced `react-router-dom` imports across `frontend/src/` with direct `react-router` v7 imports and updated `frontend/package.json`.
+- Updated `frontend/` components to use `theme.ts` semantic tokens (`brand.*`, `forest.*`) and shared `EMAIL_PATTERN` validation in `frontend/src/utils/validation.ts`.
 - Raised the `sqlalchemy[asyncio]` floor in `backend/pyproject.toml` to `>=2.1.9` to match `uv.lock` and refreshed the lockfile.
 - Synchronized documentation (`README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `frontend/README.md`, `docs/`, and ADRs) with Python 3.13, Node 26 LTS, Biome 2.6.10, TypeScript 7.0.2, refresh token rotation, full frontend parity, and active CI workflows.
 - Updated `LICENSE` copyright years to `2025-2026 Pranam Srivastava`.
 - Replaced `docs/screenshots/` with nine full-page desktop screenshots (`01-home.png` through `09-profile.png`, `1440x900` viewport) captured against the warm editorial UI and live backend.
+
+### Fixed
+
+- Fixed SSE reconnection on clean stream close (`done: true`), distinguished transient token refresh failures from hard `401`/`403`/`429` responses in `subscribeEvents`, and reset retry attempts via `onOpen`.
+- Synced mid-session `clearTokens()` calls to `AuthContext` via `onAuthCleared` so expired sessions immediately clear user state and redirect protected routes.
+- Eliminated guest route bootstrap flicker on `/`, `/login`, and `/register`, disabled logout controls while requests are in flight with `{ replace: true }`, and fixed `ResumesPage`, `ProfilePage`, `LearningPath`, `SkillAssessment`, and `MarketInsightsPage` state and validation edge cases.
+- Improved accessibility and mobile layout: SPA route-change focus management on `#main-content`, re-announced repeated `role="alert"` validation errors, `aria-invalid` on invalid fields, persistent `role="status"` regions, `role="list"` on styled `<ol>` lists, and `overflowWrap="anywhere"` on long text.
 
 ### Removed
 

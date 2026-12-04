@@ -8,8 +8,8 @@ Every user flow is built to be keyboard-operable and screen-reader friendly, usi
 
 All backend and frontend quality gates pass on this revision:
 
-- Backend: 343 pytest tests passed with 98.84% line and branch coverage on `app`, plus clean runs from Ruff, strict mypy, deptry, and vulture.
-- Frontend: 66 Vitest tests passed, plus clean runs from Biome, `tsc -b --noEmit`, knip, Vite production build, and Playwright with `@axe-core/playwright`.
+- Backend: 376 pytest tests passed with 98.73% line and branch coverage on `app`, plus clean runs from Ruff, strict mypy, deptry, and vulture.
+- Frontend: 80 Vitest tests passed, plus clean runs from Biome, `tsc -b --noEmit`, knip, Vite production build, and Playwright with `@axe-core/playwright`.
 
 Features working end-to-end across the API and React SPA:
 
@@ -139,7 +139,7 @@ frontend/
     api/         # typed fetch client with refresh retry and schema types
     auth/        # AuthContext session bootstrap, login, register, logout
     components/  # pages, Navbar, ActivityStatus, EngineBadge, Footer, RouteTitle
-    utils/       # date/key formatting and safe redirect helpers
+    utils/       # date/key formatting, validation patterns, and safe redirect helpers
     theme.ts     # warm editorial Chakra UI v3 system tokens
   e2e/           # Playwright E2E and @axe-core/playwright WCAG 2.1 AA tests
 docs/            # PRD, design, architecture, ADRs, style guide, limitations, roadmap, screenshots
