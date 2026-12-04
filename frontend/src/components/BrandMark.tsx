@@ -4,19 +4,16 @@
  */
 export interface BrandMarkProps {
   size?: number;
-  decorative?: boolean;
 }
 
-export default function BrandMark({ size = 28, decorative = true }: BrandMarkProps) {
+export default function BrandMark({ size = 28 }: BrandMarkProps) {
   return (
     <svg
       width={size}
       height={size}
       viewBox="0 0 64 64"
       fill="none"
-      aria-hidden={decorative ? "true" : undefined}
-      role={decorative ? undefined : "img"}
-      aria-label={decorative ? undefined : "PragatiShala emblem"}
+      aria-hidden="true"
       style={{ display: "block", flexShrink: 0 }}
     >
       <rect width="64" height="64" rx="14" fill="#F3EDE3" stroke="#E4DDD2" strokeWidth="2" />

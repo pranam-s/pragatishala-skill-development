@@ -126,15 +126,17 @@ describe("LearningPathPage", () => {
     expect(screen.getByRole("link", { name: /go to skill assessment/i })).toBeInTheDocument();
   });
 
-  it("shows the error message for non-404 failures", async () => {
+  it("shows the error message for non-404 failures even when the message mentions assessment", async () => {
     const user = userEvent.setup();
-    vi.spyOn(api, "generateLearningPath").mockRejectedValue(new Error("backend exploded"));
+    vi.spyOn(api, "generateLearningPath").mockRejectedValue(
+      new ApiError(503, "Assessment service temporarily unavailable"),
+    );
 
     renderWithProviders(<LearningPathPage />);
     await user.click(screen.getByRole("button", { name: /generate my learning path/i }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(/backend exploded/i);
+    expect(alert).toHaveTextContent(/assessment service temporarily unavailable/i);
     expect(screen.queryByRole("link", { name: /go to skill assessment/i })).not.toBeInTheDocument();
   });
 });

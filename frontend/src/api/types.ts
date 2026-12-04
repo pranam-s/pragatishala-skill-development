@@ -124,7 +124,6 @@ export interface PlatformEvent {
   type: string;
   message: string;
   payload: Record<string, unknown>;
-  seq?: number;
 }
 
 /**

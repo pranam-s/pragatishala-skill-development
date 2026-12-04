@@ -17,17 +17,26 @@ export default defineConfig({
     },
   },
   build: {
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (!id.includes("node_modules")) return undefined;
-          if (id.includes("@chakra-ui") || id.includes("@emotion") || id.includes("@zag-js")) {
-            return "chakra-vendor";
-          }
-          if (id.includes("react-router") || id.includes("react-dom") || id.includes("react")) {
-            return "react-vendor";
-          }
-          return "vendor";
+        codeSplitting: {
+          groups: [
+            {
+              name: "chakra-vendor",
+              test: /node_modules[\\/](@chakra-ui|@emotion|@zag-js)[\\/]/,
+              priority: 30,
+            },
+            {
+              name: "react-vendor",
+              test: /node_modules[\\/](react-router|react-dom|react)[\\/]/,
+              priority: 20,
+            },
+            {
+              name: "vendor",
+              test: /node_modules[\\/]/,
+              priority: 10,
+            },
+          ],
         },
       },
     },
@@ -42,7 +51,7 @@ export default defineConfig({
       provider: "v8",
       reporter: ["text", "html"],
       include: ["src/**/*.{ts,tsx}"],
-      exclude: ["src/main.tsx", "src/test/**", "src/components/Footer.tsx"],
+      exclude: ["src/main.tsx", "src/test/**"],
     },
   },
 });

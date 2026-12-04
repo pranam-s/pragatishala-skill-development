@@ -24,10 +24,23 @@ export default function ActivityStatus() {
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let attempts = 0;
 
+    function scheduleReconnect() {
+      if (controller.signal.aborted || attempts >= 3) return;
+      const delayMs = 2000 * 2 ** attempts;
+      attempts += 1;
+      retryTimer = setTimeout(() => {
+        void connect();
+      }, delayMs);
+    }
+
     async function connect() {
       if (controller.signal.aborted) return;
+      let errored = false;
       await api.subscribeEvents({
         signal: controller.signal,
+        onOpen() {
+          attempts = 0;
+        },
         onEvent(event) {
           attempts = 0;
           if (
@@ -39,6 +52,7 @@ export default function ActivityStatus() {
           }
         },
         onError(error) {
+          errored = true;
           if (controller.signal.aborted) return;
           if (
             error instanceof ApiError &&
@@ -46,14 +60,12 @@ export default function ActivityStatus() {
           ) {
             return;
           }
-          if (attempts >= 3) return;
-          const delayMs = 2000 * 2 ** attempts;
-          attempts += 1;
-          retryTimer = setTimeout(() => {
-            void connect();
-          }, delayMs);
+          scheduleReconnect();
         },
       });
+      if (!errored && !controller.signal.aborted) {
+        scheduleReconnect();
+      }
     }
 
     void connect();
@@ -74,23 +86,23 @@ export default function ActivityStatus() {
     <Box aria-live="polite" aria-atomic="true">
       {latestEvent ? (
         <Box
-          bg="#ECF7F5"
+          bg="forest.subtle"
           borderBottomWidth="1px"
-          borderColor="#A5D8D0"
+          borderColor="forest.emphasized"
           py={2}
           px={{ base: 4, md: 6 }}
         >
           <Container maxW="6xl" px={0}>
             <Flex align="center" justify="space-between" gap={3} wrap="wrap">
-              <Text fontSize="sm" color="#0F5E59" fontWeight="medium">
+              <Text fontSize="sm" color="forest.solid" fontWeight="medium">
                 Live activity: {latestEvent.message}
               </Text>
               <Button
                 type="button"
                 size="xs"
                 variant="outline"
-                borderColor="#0F5E59"
-                color="#0F5E59"
+                borderColor="forest.solid"
+                color="forest.solid"
                 onClick={() => setLatestEvent(null)}
               >
                 Dismiss

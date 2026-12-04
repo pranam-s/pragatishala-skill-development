@@ -13,12 +13,17 @@ import {
   Text,
 } from "@chakra-ui/react";
 import { useEffect, useState } from "react";
-import { Link as RouterLink } from "react-router-dom";
+import { Link as RouterLink } from "react-router";
 import { ApiError, api } from "../api/client";
 import type { Assessment, LearningPath } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { formatDateLabel, safeHttpUrl, withStableKeys } from "../utils/format";
 import EngineBadge from "./EngineBadge";
+
+interface AlertState {
+  message: string;
+  nonce: number;
+}
 
 /**
  * Learning path: generates a personalized roadmap from an owned assessment and
@@ -31,7 +36,8 @@ export default function LearningPathPage() {
   const [assessments, setAssessments] = useState<Assessment[]>([]);
   const [selectedAssessmentId, setSelectedAssessmentId] = useState("");
   const [targetRole, setTargetRole] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<AlertState | null>(null);
+  const [missingAssessment, setMissingAssessment] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -56,7 +62,8 @@ export default function LearningPathPage() {
   }, [user]);
 
   async function handleGenerate() {
-    setError(null);
+    setErrorState(null);
+    setMissingAssessment(false);
     setBusy(true);
     setStatusMessage("Generating your learning path…");
     try {
@@ -71,11 +78,14 @@ export default function LearningPathPage() {
       const hours = generated.content?.total_estimated_hours ?? 0;
       setStatusMessage(`Learning path ready: ${count} modules, ${hours} estimated hours.`);
     } catch (cause) {
+      let message: string;
       if (cause instanceof ApiError && cause.status === 404) {
-        setError("No assessment found yet — run a skill assessment first.");
+        setMissingAssessment(true);
+        message = "No assessment found yet — run a skill assessment first.";
       } else {
-        setError(cause instanceof Error ? cause.message : "Unable to generate a learning path.");
+        message = cause instanceof Error ? cause.message : "Unable to generate a learning path.";
       }
+      setErrorState((prev) => ({ message, nonce: (prev?.nonce ?? 0) + 1 }));
       setStatusMessage("");
     } finally {
       setBusy(false);
@@ -110,8 +120,9 @@ export default function LearningPathPage() {
               Generate a roadmap
             </Heading>
 
-            {error ? (
+            {errorState ? (
               <Stack
+                key={errorState.nonce}
                 gap={2}
                 role="alert"
                 bg="#FEF2F2"
@@ -121,10 +132,10 @@ export default function LearningPathPage() {
                 p={3}
               >
                 <Text color="fg.error" fontWeight="semibold">
-                  {error}
+                  {errorState.message}
                 </Text>
-                {error.includes("assessment") ? (
-                  <Link asChild color="#9A3412" fontWeight="semibold" textDecoration="underline">
+                {missingAssessment ? (
+                  <Link asChild color="brand.fg" fontWeight="semibold" textDecoration="underline">
                     <RouterLink to="/assessment">Go to skill assessment</RouterLink>
                   </Link>
                 ) : null}
@@ -161,6 +172,7 @@ export default function LearningPathPage() {
                 <Input
                   type="text"
                   name="target-role"
+                  maxLength={120}
                   placeholder="e.g. Backend Developer"
                   bg="bg.panel"
                   borderColor="#6B7280"
@@ -172,10 +184,10 @@ export default function LearningPathPage() {
 
               <Button
                 type="button"
-                bg="#B8421B"
-                color="#FFFFFF"
-                _hover={{ bg: "#9A3412" }}
-                _active={{ bg: "#7C2D12" }}
+                bg="brand.solid"
+                color="brand.contrast"
+                _hover={{ bg: "brand.fg" }}
+                _active={{ bg: "brand.700" }}
                 size="lg"
                 onClick={handleGenerate}
                 loading={busy}
@@ -219,11 +231,13 @@ export default function LearningPathPage() {
                       py={1.5}
                       textAlign="left"
                       maxW="full"
+                      minW={0}
+                      overflowWrap="anywhere"
                       variant={selected ? "solid" : "outline"}
-                      bg={selected ? "#0F5E59" : "bg.panel"}
-                      color={selected ? "#FFFFFF" : "fg"}
-                      borderColor={selected ? "#0F5E59" : "#6B7280"}
-                      _hover={selected ? { bg: "#0C4C48" } : { bg: "bg.subtle" }}
+                      bg={selected ? "forest.solid" : "bg.panel"}
+                      color={selected ? "forest.contrast" : "fg"}
+                      borderColor={selected ? "forest.solid" : "#6B7280"}
+                      _hover={selected ? { bg: "forest.fg" } : { bg: "bg.subtle" }}
                       aria-pressed={selected}
                       onClick={() => setPath(item)}
                     >
@@ -247,9 +261,9 @@ export default function LearningPathPage() {
             boxShadow="xs"
             aria-labelledby="path-headline"
           >
-            <Stack gap={6}>
+            <Stack gap={6} minW={0}>
               <Flex justify="space-between" align="center" wrap="wrap" gap={3}>
-                <Heading as="h2" size="xl" id="path-headline">
+                <Heading as="h2" size="xl" id="path-headline" overflowWrap="anywhere">
                   {content.headline}
                 </Heading>
                 <EngineBadge engineUsed={path.engine_used} />
@@ -257,7 +271,7 @@ export default function LearningPathPage() {
 
               <Flex gap={6} wrap="wrap">
                 {content.target_role ? (
-                  <Text>
+                  <Text overflowWrap="anywhere">
                     Target role: <strong>{content.target_role}</strong>
                   </Text>
                 ) : null}
@@ -267,7 +281,7 @@ export default function LearningPathPage() {
                 </Text>
               </Flex>
 
-              <Stack as="ol" gap={5} pl={0} listStyleType="none" m={0}>
+              <Stack as="ol" role="list" gap={5} pl={0} listStyleType="none" m={0}>
                 {withStableKeys(content.modules, (m) => m.title).map(
                   ({ key: moduleKey, item: module }, index) => (
                     <Stack
@@ -277,19 +291,27 @@ export default function LearningPathPage() {
                       pt={4}
                       borderTopWidth="1px"
                       borderColor="border.subtle"
+                      minW={0}
                       aria-labelledby={`module-${index}-title`}
                     >
-                      <Heading as="h3" size="md" id={`module-${index}-title`}>
+                      <Heading
+                        as="h3"
+                        size="md"
+                        id={`module-${index}-title`}
+                        overflowWrap="anywhere"
+                      >
                         {index + 1}. {module.title}
                       </Heading>
-                      <Text>{module.description}</Text>
+                      <Text overflowWrap="anywhere">{module.description}</Text>
                       <Flex gap={4} wrap="wrap" fontSize="sm" color="fg.muted">
                         <Text>Estimated hours: {module.estimated_hours}</Text>
                         {module.skills_covered.length ? (
-                          <Text>Skills covered: {module.skills_covered.join(", ")}</Text>
+                          <Text overflowWrap="anywhere">
+                            Skills covered: {module.skills_covered.join(", ")}
+                          </Text>
                         ) : null}
                       </Flex>
-                      <Text fontSize="sm">
+                      <Text fontSize="sm" overflowWrap="anywhere">
                         <strong>Milestone:</strong> {module.milestone}
                       </Text>
                       {module.resources.length ? (
@@ -304,7 +326,7 @@ export default function LearningPathPage() {
                                       href={safeUrl}
                                       target="_blank"
                                       rel="noopener noreferrer"
-                                      color="#9A3412"
+                                      color="brand.fg"
                                       textDecoration="underline"
                                       overflowWrap="anywhere"
                                     >
@@ -327,14 +349,16 @@ export default function LearningPathPage() {
               </Stack>
 
               {content.next_steps.length ? (
-                <Stack gap={2} pt={2} borderTopWidth="1px" borderColor="border.subtle">
+                <Stack gap={2} pt={2} borderTopWidth="1px" borderColor="border.subtle" minW={0}>
                   <Heading as="h3" size="md">
                     Next steps
                   </Heading>
                   <List.Root gap={1} pl={4}>
                     {withStableKeys(content.next_steps, (s) => s).map(
                       ({ key: stepKey, item: step }) => (
-                        <List.Item key={stepKey}>{step}</List.Item>
+                        <List.Item key={stepKey} minW={0} overflowWrap="anywhere">
+                          {step}
+                        </List.Item>
                       ),
                     )}
                   </List.Root>

@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
@@ -94,5 +94,57 @@ describe("App", () => {
 
     await user.click(screen.getByRole("button", { name: /dismiss/i }));
     expect(screen.queryByText(/Live activity:/i)).not.toBeInTheDocument();
+  });
+
+  it("shows a session-check spinner on /, /login, and /assessment while bootstrapping, then routes cleanly", async () => {
+    const resolvers: Array<(value: typeof mockUser) => void> = [];
+    vi.spyOn(api, "me").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    vi.spyOn(api, "listAssessments").mockResolvedValue([]);
+    vi.spyOn(api, "subscribeEvents").mockResolvedValue(undefined);
+
+    const { unmount } = renderWithProviders(<App />, { route: "/", withUser: true });
+    expect(screen.getByRole("status")).toHaveTextContent(/checking your session/i);
+    expect(
+      screen.queryByRole("link", { name: /create your free account/i }),
+    ).not.toBeInTheDocument();
+
+    await act(async () => {
+      for (const resolve of resolvers.splice(0)) resolve(mockUser);
+    });
+    expect(
+      await screen.findByRole("heading", { level: 1, name: /skill assessment/i }),
+    ).toBeInTheDocument();
+    unmount();
+
+    renderWithProviders(<App />, { route: "/login", withUser: true });
+    expect(screen.getByRole("status")).toHaveTextContent(/checking your session/i);
+    expect(screen.queryByRole("heading", { level: 1, name: /sign in/i })).not.toBeInTheDocument();
+
+    await act(async () => {
+      for (const resolve of resolvers.splice(0)) resolve(mockUser);
+    });
+    expect(
+      await screen.findByRole("heading", { level: 1, name: /skill assessment/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("moves focus to #main-content on client-side route transitions without stealing initial load focus", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<App />, { route: "/" });
+
+    await screen.findByRole("heading", { level: 1, name: "PragatiShala" });
+    const main = screen.getByRole("main");
+    expect(main).not.toHaveFocus();
+
+    await user.click(screen.getByRole("link", { name: /create your free account/i }));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: /create your account/i }),
+    ).toBeInTheDocument();
+    expect(main).toHaveFocus();
   });
 });

@@ -34,11 +34,11 @@ Unit and component tests run in Vitest with Testing Library (`jsdom`). Query ele
 
 Write typed function components, default-exporting page components from `src/components/<Name>.tsx` with co-located `<Name>.test.tsx` files.
 
-Use Chakra UI v3 primitives exclusively: `Field.Root` and `Field.Label` for form controls, `NativeSelect.Root` for selects, `gap` instead of `spacing`, `colorPalette` instead of `colorScheme`, and `<Link asChild>` wrapping React Router `<Link>` elements. Centralize HTTP calls in `src/api/client.ts` and keep loading and error state inside page components.
+Use Chakra UI v3 primitives exclusively: `Field.Root` (with `invalid={...}` on failed controls) and `Field.Label` for form controls, `NativeSelect.Root` for selects, `gap` instead of `spacing`, `colorPalette` instead of `colorScheme`, and `<Link asChild>` wrapping `react-router` `<Link>` elements. Centralize HTTP calls in `src/api/client.ts` and keep loading and error state inside page components.
 
 ### Accessibility
 
-Every input requires a programmatic label, with helper text inside `Field.HelperText`. Render errors in `role="alert"` regions, announce async progress in `aria-live="polite"` regions, expose active links with `aria-current="page"`, use real `<button>` elements for actions, and keep all flows keyboard-operable with zero axe-core WCAG 2.1 AA violations. Set appropriate `autocomplete` tokens on credential fields (`email`, `current-password`, `new-password`, `name`).
+Every input requires a programmatic label, with helper text inside `Field.HelperText`. Render errors in `role="alert"` regions, keep `role="status"` and `aria-live="polite"` status regions mounted persistently, expose active links with `aria-current="page"`, use real `<button>` elements for actions, and keep all flows keyboard-operable with zero axe-core WCAG 2.1 AA violations. Set appropriate `autocomplete` tokens on credential fields (`email`, `current-password`, `new-password`, `name`).
 
 ### Error handling
 

@@ -49,9 +49,22 @@ export function setTokens(tokens: Pick<TokenPair, "access_token" | "refresh_toke
   localStorage.setItem(REFRESH_KEY, tokens.refresh_token);
 }
 
+type AuthClearedListener = () => void;
+const authClearedListeners = new Set<AuthClearedListener>();
+
+export function onAuthCleared(listener: AuthClearedListener): () => void {
+  authClearedListeners.add(listener);
+  return () => {
+    authClearedListeners.delete(listener);
+  };
+}
+
 export function clearTokens(): void {
   localStorage.removeItem(ACCESS_KEY);
   localStorage.removeItem(REFRESH_KEY);
+  for (const listener of authClearedListeners) {
+    listener();
+  }
 }
 
 function buildHeaders(
@@ -78,8 +91,19 @@ async function readError(response: Response): Promise<string> {
     const detail = body.detail;
     if (typeof detail === "string") return detail;
     if (Array.isArray(detail)) {
-      const first = detail[0] as { msg?: string } | undefined;
-      if (first?.msg) return first.msg;
+      const first = detail[0] as { loc?: unknown[]; msg?: string } | undefined;
+      if (first?.msg) {
+        const locParts = Array.isArray(first.loc)
+          ? first.loc.filter(
+              (part) =>
+                part !== "body" &&
+                part !== "query" &&
+                part !== "path" &&
+                (typeof part === "string" || typeof part === "number"),
+            )
+          : [];
+        return locParts.length > 0 ? `${locParts.join(".")}: ${first.msg}` : first.msg;
+      }
     }
   } catch {
     // fall through to generic message
@@ -156,6 +180,7 @@ export interface RegisterPayload {
 
 export interface SubscribeEventsOptions {
   onEvent: (event: PlatformEvent) => void;
+  onOpen?: () => void;
   onError?: (error: unknown) => void;
   signal?: AbortSignal;
 }
@@ -234,10 +259,6 @@ export const api = {
     return request<Assessment[]>("/assessments", { method: "GET" }, true);
   },
 
-  getAssessment(id: number): Promise<Assessment> {
-    return request<Assessment>(`/assessments/${id}`, { method: "GET" }, true);
-  },
-
   generateLearningPath(
     assessmentId: number | null,
     targetRole?: string | null,
@@ -263,10 +284,6 @@ export const api = {
     return request<LearningPath[]>("/learning-paths", { method: "GET" }, true);
   },
 
-  getLearningPath(id: number): Promise<LearningPath> {
-    return request<LearningPath>(`/learning-paths/${id}`, { method: "GET" }, true);
-  },
-
   generateResume(payload: ResumeGeneratePayload): Promise<Resume> {
     return request<Resume>(
       "/resumes/generate",
@@ -277,10 +294,6 @@ export const api = {
 
   listResumes(): Promise<Resume[]> {
     return request<Resume[]>("/resumes", { method: "GET" }, true);
-  },
-
-  getResume(id: number): Promise<Resume> {
-    return request<Resume>(`/resumes/${id}`, { method: "GET" }, true);
   },
 
   updateResume(id: number, payload: ResumeUpdatePayload): Promise<Resume> {
@@ -303,7 +316,12 @@ export const api = {
     );
   },
 
-  async subscribeEvents({ onEvent, onError, signal }: SubscribeEventsOptions): Promise<void> {
+  async subscribeEvents({
+    onEvent,
+    onOpen,
+    onError,
+    signal,
+  }: SubscribeEventsOptions): Promise<void> {
     const connect = async (allowRefresh: boolean): Promise<Response> => {
       const headers = buildHeaders({ Accept: "text/event-stream" }, true, null);
       const response = await fetch(`${API_BASE_URL}/events`, { method: "GET", headers, signal });
@@ -311,6 +329,10 @@ export const api = {
         await response.body?.cancel().catch(() => undefined);
         const refreshed = await tryRefresh();
         if (refreshed) return connect(false);
+        // Preserve retryable status when refresh failed transiently (tokens still stored).
+        if (getRefreshToken()) {
+          throw new Error("Temporary session refresh failure");
+        }
       }
       return response;
     };
@@ -323,6 +345,7 @@ export const api = {
       if (!response.body) {
         return;
       }
+      onOpen?.();
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";

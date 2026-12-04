@@ -1,10 +1,15 @@
 import { Box, Button, Field, Heading, Input, NativeSelect, Stack, Text } from "@chakra-ui/react";
 import type { FormEvent } from "react";
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { EXPERIENCE_LEVELS } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { formatDateLabel } from "../utils/format";
+
+interface AlertState {
+  message: string;
+  nonce: number;
+}
 
 /**
  * Profile management: edit the fields the backend exposes. The email address
@@ -17,9 +22,10 @@ export default function ProfilePage() {
   const [fullName, setFullName] = useState(user?.full_name ?? "");
   const [targetRole, setTargetRole] = useState(user?.target_role ?? "");
   const [experienceLevel, setExperienceLevel] = useState(user?.experience_level ?? "");
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [savedMessage, setSavedMessage] = useState("");
+  const [errorState, setErrorState] = useState<AlertState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -30,8 +36,8 @@ export default function ProfilePage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError(null);
-    setSaved(false);
+    setErrorState(null);
+    setSavedMessage("");
     setBusy(true);
     try {
       await updateProfile({
@@ -39,17 +45,24 @@ export default function ProfilePage() {
         target_role: targetRole.trim() || null,
         experience_level: experienceLevel || null,
       });
-      setSaved(true);
+      setSavedMessage("Profile saved.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to save.");
+      const message = cause instanceof Error ? cause.message : "Unable to save.";
+      setErrorState((prev) => ({ message, nonce: (prev?.nonce ?? 0) + 1 }));
     } finally {
       setBusy(false);
     }
   }
 
   async function handleLogout() {
-    await logout();
-    navigate("/login");
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logout();
+      navigate("/login", { replace: true });
+    } finally {
+      setLoggingOut(false);
+    }
   }
 
   if (!user) return null;
@@ -71,8 +84,9 @@ export default function ProfilePage() {
             Your profile
           </Heading>
 
-          {error ? (
+          {errorState ? (
             <Box
+              key={errorState.nonce}
               role="alert"
               bg="#FEF2F2"
               borderWidth="1px"
@@ -81,25 +95,26 @@ export default function ProfilePage() {
               p={3}
             >
               <Text color="fg.error" fontWeight="semibold">
-                {error}
+                {errorState.message}
               </Text>
             </Box>
           ) : null}
 
-          {saved ? (
-            <Box
-              role="status"
-              bg="#ECF7F5"
-              borderWidth="1px"
-              borderColor="#A5D8D0"
-              borderRadius="md"
-              p={3}
-            >
+          <Box
+            role="status"
+            aria-live="polite"
+            bg={savedMessage ? "forest.subtle" : undefined}
+            borderWidth={savedMessage ? "1px" : 0}
+            borderColor={savedMessage ? "forest.emphasized" : undefined}
+            borderRadius="md"
+            p={savedMessage ? 3 : 0}
+          >
+            {savedMessage ? (
               <Text color="fg.success" fontWeight="semibold">
-                Profile saved.
+                {savedMessage}
               </Text>
-            </Box>
-          ) : null}
+            ) : null}
+          </Box>
 
           <form onSubmit={handleSubmit} noValidate>
             <Stack gap={4}>
@@ -121,11 +136,15 @@ export default function ProfilePage() {
                   type="text"
                   name="full-name"
                   autoComplete="name"
+                  maxLength={200}
                   bg="bg.panel"
                   borderColor="#6B7280"
                   value={fullName}
-                  onChange={(event) => setFullName(event.target.value)}
-                  disabled={busy}
+                  onChange={(event) => {
+                    setFullName(event.target.value);
+                    if (savedMessage) setSavedMessage("");
+                  }}
+                  disabled={busy || loggingOut}
                 />
               </Field.Root>
 
@@ -135,11 +154,15 @@ export default function ProfilePage() {
                   type="text"
                   name="target-role"
                   placeholder="e.g. Data Analyst"
+                  maxLength={120}
                   bg="bg.panel"
                   borderColor="#6B7280"
                   value={targetRole}
-                  onChange={(event) => setTargetRole(event.target.value)}
-                  disabled={busy}
+                  onChange={(event) => {
+                    setTargetRole(event.target.value);
+                    if (savedMessage) setSavedMessage("");
+                  }}
+                  disabled={busy || loggingOut}
                 />
                 <Field.HelperText color="fg.muted">
                   Used as the default target for new assessments.
@@ -148,13 +171,16 @@ export default function ProfilePage() {
 
               <Field.Root id="profile-experience">
                 <Field.Label>Experience level</Field.Label>
-                <NativeSelect.Root disabled={busy}>
+                <NativeSelect.Root disabled={busy || loggingOut}>
                   <NativeSelect.Field
                     name="experience-level"
                     bg="bg.panel"
                     borderColor="#6B7280"
                     value={experienceLevel}
-                    onChange={(event) => setExperienceLevel(event.target.value)}
+                    onChange={(event) => {
+                      setExperienceLevel(event.target.value);
+                      if (savedMessage) setSavedMessage("");
+                    }}
                   >
                     <option value="">Prefer not to say</option>
                     {EXPERIENCE_LEVELS.map((level) => (
@@ -169,12 +195,13 @@ export default function ProfilePage() {
 
               <Button
                 type="submit"
-                bg="#B8421B"
-                color="#FFFFFF"
-                _hover={{ bg: "#9A3412" }}
-                _active={{ bg: "#7C2D12" }}
+                bg="brand.solid"
+                color="brand.contrast"
+                _hover={{ bg: "brand.fg" }}
+                _active={{ bg: "brand.700" }}
                 loading={busy}
                 loadingText="Saving…"
+                disabled={loggingOut}
               >
                 Save changes
               </Button>
@@ -192,6 +219,7 @@ export default function ProfilePage() {
             variant="outline"
             borderColor="#6B7280"
             color="fg"
+            disabled={loggingOut}
             onClick={handleLogout}
           >
             Log out

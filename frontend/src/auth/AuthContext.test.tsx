@@ -1,9 +1,9 @@
 import { ChakraProvider } from "@chakra-ui/react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api } from "../api/client";
+import { ApiError, api, clearTokens } from "../api/client";
 import { AuthProvider, useAuth } from "../auth/AuthContext";
 import ProtectedRoute from "../components/ProtectedRoute";
 import { mockTokens, mockUser } from "../test/helpers";
@@ -110,7 +110,7 @@ describe("AuthContext", () => {
   it("drops stored tokens on 401/403 auth failure", async () => {
     localStorage.setItem("pragatishala.access_token", "bad");
     localStorage.setItem("pragatishala.refresh_token", "bad");
-    vi.spyOn(api, "me").mockRejectedValue(new ApiError(401, "expired"));
+    vi.spyOn(api, "me").mockRejectedValue(new ApiError(403, "forbidden"));
 
     render(
       <AuthProvider>
@@ -121,6 +121,26 @@ describe("AuthContext", () => {
     await waitFor(() => {
       expect(screen.getByText("anonymous")).toBeInTheDocument();
     });
+    expect(localStorage.getItem("pragatishala.access_token")).toBeNull();
+  });
+
+  it("clears local session state even when api.logout rejects", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("pragatishala.access_token", "stored");
+    localStorage.setItem("pragatishala.refresh_token", "stored-refresh");
+    vi.spyOn(api, "me").mockResolvedValue(mockUser);
+    vi.spyOn(api, "logout").mockRejectedValue(new Error("network error"));
+
+    render(
+      <AuthProvider>
+        <LogoutProbe />
+      </AuthProvider>,
+    );
+    await screen.findByText(`user:${mockUser.email}`);
+
+    await user.click(screen.getByRole("button", { name: /log out/i }));
+
+    expect(await screen.findByText("anonymous")).toBeInTheDocument();
     expect(localStorage.getItem("pragatishala.access_token")).toBeNull();
   });
 
@@ -195,7 +215,7 @@ describe("ProtectedRoute", () => {
     expect(screen.queryByText("secret")).not.toBeInTheDocument();
   });
 
-  it("renders children for signed-in users", async () => {
+  it("renders children for signed-in users and redirects immediately when clearTokens runs mid-session", async () => {
     localStorage.setItem("pragatishala.access_token", "a");
     localStorage.setItem("pragatishala.refresh_token", "r");
     vi.spyOn(api, "me").mockResolvedValue(mockUser);
@@ -208,6 +228,11 @@ describe("ProtectedRoute", () => {
     );
 
     expect(await screen.findByText("resumes content")).toBeInTheDocument();
+
+    act(() => {
+      clearTokens();
+    });
+    expect(await screen.findByText("login page from:/resumes")).toBeInTheDocument();
   });
 });
 

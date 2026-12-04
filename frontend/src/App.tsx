@@ -1,6 +1,7 @@
 import { Box, Button, Container, Flex, Heading, Link, List, Stack, Text } from "@chakra-ui/react";
 import type { ReactNode } from "react";
-import { Navigate, Route, Link as RouterLink, Routes, useLocation } from "react-router-dom";
+import { useEffect, useRef } from "react";
+import { Navigate, Route, Link as RouterLink, Routes, useLocation } from "react-router";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import ActivityStatus from "./components/ActivityStatus";
 import Footer from "./components/Footer";
@@ -9,7 +10,7 @@ import LoginPage from "./components/LoginPage";
 import MarketInsightsPage from "./components/MarketInsightsPage";
 import Navbar from "./components/Navbar";
 import ProfilePage from "./components/ProfilePage";
-import ProtectedRoute from "./components/ProtectedRoute";
+import ProtectedRoute, { SessionCheckSpinner } from "./components/ProtectedRoute";
 import RegistrationPage from "./components/RegistrationPage";
 import ResumesPage from "./components/ResumesPage";
 import RouteTitle from "./components/RouteTitle";
@@ -27,7 +28,7 @@ function HomePage() {
             fontWeight="bold"
             textTransform="uppercase"
             letterSpacing="0.08em"
-            color="#0F5E59"
+            color="forest.solid"
           >
             Skill intelligence for Indian learners
           </Text>
@@ -41,15 +42,15 @@ function HomePage() {
           <Flex gap={4} wrap="wrap" align="center" pt={2}>
             <Button
               asChild
-              bg="#B8421B"
-              color="#FFFFFF"
-              _hover={{ bg: "#9A3412" }}
-              _active={{ bg: "#7C2D12" }}
+              bg="brand.solid"
+              color="brand.contrast"
+              _hover={{ bg: "brand.fg" }}
+              _active={{ bg: "brand.700" }}
               size="lg"
             >
               <RouterLink to="/register">Create your free account to get started</RouterLink>
             </Button>
-            <Link asChild color="#9A3412" fontWeight="semibold" textDecoration="underline">
+            <Link asChild color="brand.fg" fontWeight="semibold" textDecoration="underline">
               <RouterLink to="/login">Sign in to existing account</RouterLink>
             </Link>
           </Flex>
@@ -87,10 +88,14 @@ function HomePage() {
   );
 }
 
-/** Redirects already-signed-in users cleanly without racing `state.from`. */
+/** Redirects already-signed-in users cleanly without racing `state.from` or flickering during bootstrap. */
 function GuestOnlyRoute({ children }: { children: ReactNode }) {
-  const { user } = useAuth();
+  const { user, initializing } = useAuth();
   const location = useLocation();
+
+  if (initializing) {
+    return <SessionCheckSpinner />;
+  }
 
   if (user) {
     const target = resolveSafeRedirect((location.state as { from?: unknown } | null)?.from);
@@ -98,6 +103,16 @@ function GuestOnlyRoute({ children }: { children: ReactNode }) {
   }
 
   return <>{children}</>;
+}
+
+function HomeRoute() {
+  const { user, initializing } = useAuth();
+
+  if (initializing) {
+    return <SessionCheckSpinner />;
+  }
+
+  return user ? <Navigate to="/assessment" replace /> : <HomePage />;
 }
 
 /** Accessible 404 page for unknown paths. */
@@ -119,7 +134,7 @@ function NotFoundPage() {
           </Heading>
           <Text color="fg.muted">The page you requested does not exist or may have moved.</Text>
           <div>
-            <Link asChild color="#9A3412" fontWeight="semibold" textDecoration="underline">
+            <Link asChild color="brand.fg" fontWeight="semibold" textDecoration="underline">
               <RouterLink to={user ? "/assessment" : "/"}>
                 {user ? "Return to skill assessment" : "Return to home"}
               </RouterLink>
@@ -131,11 +146,26 @@ function NotFoundPage() {
   );
 }
 
+/** Moves keyboard/AT focus to `#main-content` on SPA route changes while preserving initial skip-link tab order. */
+function RouteFocusManager() {
+  const { pathname } = useLocation();
+  const previousPathname = useRef(pathname);
+
+  useEffect(() => {
+    if (previousPathname.current === pathname) {
+      return;
+    }
+    previousPathname.current = pathname;
+    document.getElementById("main-content")?.focus();
+  }, [pathname]);
+
+  return null;
+}
+
 function AppRoutes() {
-  const { user } = useAuth();
   return (
     <Routes>
-      <Route path="/" element={user ? <Navigate to="/assessment" replace /> : <HomePage />} />
+      <Route path="/" element={<HomeRoute />} />
       <Route
         path="/login"
         element={
@@ -201,6 +231,7 @@ export default function App() {
   return (
     <AuthProvider>
       <RouteTitle />
+      <RouteFocusManager />
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>

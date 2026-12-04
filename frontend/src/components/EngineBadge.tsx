@@ -24,10 +24,10 @@ export default function EngineBadge({ engineUsed, modelUsed }: EngineBadgeProps)
       fontWeight="bold"
       letterSpacing="0.01em"
       textTransform="none"
-      bg={isOffline ? "#FEF3C7" : "#ECF7F5"}
-      color={isOffline ? "#92400E" : "#0F5E59"}
+      bg={isOffline ? "#FEF3C7" : "forest.subtle"}
+      color={isOffline ? "#92400E" : "forest.solid"}
       borderWidth="1px"
-      borderColor={isOffline ? "#D97706" : "#0F5E59"}
+      borderColor={isOffline ? "#D97706" : "forest.solid"}
     >
       Engine: {label}
       {suffix}

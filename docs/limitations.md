@@ -4,7 +4,7 @@ An assessment of what PragatiShala handles reliably today and where constraints 
 
 ## What works reliably
 
-Backend behavior is backed by 343 pytest tests reaching 98.84% line and branch coverage on `app` (at least 90% enforced in CI), strict mypy, Ruff, deptry, and vulture. API tests exercise real authentication, token rotation, ownership checks, validation, and error paths over ASGI.
+Backend behavior is backed by 376 pytest tests reaching 98.73% line and branch coverage on `app` (at least 90% enforced in CI), strict mypy, Ruff, deptry, and vulture. API tests exercise real authentication, token rotation, ownership checks, validation, and error paths over ASGI.
 
 End-to-end coverage spans both HTTP and browser flows. `scripts/e2e_smoke.sh` verifies registration, login, assessment, learning path, resume, market caching, refresh rotation and reuse detection, logout, and SSE over HTTP, while Playwright with `@axe-core/playwright` tests the React SPA against a live backend through the Vite dev proxy.
 
@@ -32,7 +32,7 @@ Interactive pages are keyboard-operable, labelled, and pass zero axe-core WCAG 2
 
 9. Offline market data uses curated INR snapshots. Live salary figures and job-board listings require an external LLM or future job-board integrations.
 
-10. Frontend coverage focuses on application logic. The API client, auth context, utilities, and page components are covered by 66 Vitest tests (94.81% line coverage), while `main.tsx`, test helpers, and `Footer.tsx` are excluded from coverage reporting in `vite.config.ts`.
+10. Frontend coverage focuses on application logic. The API client, auth context, utilities, and page and layout components are covered by 80 Vitest tests (96.73% line coverage), while `main.tsx` and test helpers are excluded from coverage reporting in `vite.config.ts`.
 
 11. MySQL is untested in CI. The async MySQL connection URL (`mysql+aiomysql://...`) is supported by `app/database.py`, whereas CI tests SQLite only.
 

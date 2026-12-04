@@ -15,7 +15,7 @@ import {
 } from "@chakra-ui/react";
 import type { FormEvent } from "react";
 import { useEffect, useState } from "react";
-import { Link as RouterLink } from "react-router-dom";
+import { Link as RouterLink } from "react-router";
 import { api } from "../api/client";
 import type { Assessment } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
@@ -23,6 +23,11 @@ import { formatDateLabel, withStableKeys } from "../utils/format";
 import EngineBadge from "./EngineBadge";
 
 const MIN_LENGTH = 20;
+
+interface AlertState {
+  message: string;
+  nonce: number;
+}
 
 /**
  * Skill assessment: submit a free-form skills narrative, browse past
@@ -37,9 +42,14 @@ export default function SkillAssessment() {
   const [assessment, setAssessment] = useState<Assessment | null>(null);
   const [history, setHistory] = useState<Assessment[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<AlertState | null>(null);
+  const [narrativeInvalid, setNarrativeInvalid] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [busy, setBusy] = useState(false);
+
+  function showError(message: string) {
+    setErrorState((prev) => ({ message, nonce: (prev?.nonce ?? 0) + 1 }));
+  }
 
   useEffect(() => {
     if (!targetRoleTouched && user?.target_role) {
@@ -71,10 +81,12 @@ export default function SkillAssessment() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError(null);
+    setErrorState(null);
+    setNarrativeInvalid(false);
 
     if (narrative.trim().length < MIN_LENGTH) {
-      setError(
+      setNarrativeInvalid(true);
+      showError(
         `Please enter at least ${MIN_LENGTH} non-space characters describing your skills and experience.`,
       );
       return;
@@ -97,7 +109,7 @@ export default function SkillAssessment() {
           : `Assessment #${result.id} complete.`,
       );
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to run the assessment.");
+      showError(cause instanceof Error ? cause.message : "Unable to run the assessment.");
       setStatusMessage("");
     } finally {
       setBusy(false);
@@ -131,8 +143,9 @@ export default function SkillAssessment() {
               Run a new assessment
             </Heading>
 
-            {error ? (
+            {errorState ? (
               <Box
+                key={errorState.nonce}
                 role="alert"
                 bg="#FEF2F2"
                 borderWidth="1px"
@@ -141,7 +154,7 @@ export default function SkillAssessment() {
                 p={3}
               >
                 <Text color="fg.error" fontWeight="semibold">
-                  {error}
+                  {errorState.message}
                 </Text>
               </Box>
             ) : null}
@@ -153,6 +166,7 @@ export default function SkillAssessment() {
                   <Input
                     type="text"
                     name="target-role"
+                    maxLength={120}
                     placeholder="e.g. Backend Developer, Data Analyst"
                     bg="bg.panel"
                     borderColor="#6B7280"
@@ -168,7 +182,7 @@ export default function SkillAssessment() {
                   </Field.HelperText>
                 </Field.Root>
 
-                <Field.Root id="assessment-input" required>
+                <Field.Root id="assessment-input" required invalid={narrativeInvalid}>
                   <Field.Label>
                     Your skills and experience <Field.RequiredIndicator />
                   </Field.Label>
@@ -181,21 +195,25 @@ export default function SkillAssessment() {
                     bg="bg.panel"
                     borderColor="#6B7280"
                     value={narrative}
-                    onChange={(event) => setNarrative(event.target.value)}
+                    onChange={(event) => {
+                      setNarrative(event.target.value);
+                      if (narrativeInvalid) setNarrativeInvalid(false);
+                    }}
                     disabled={busy}
                   />
                   <Field.HelperText color="fg.muted">
-                    At least {MIN_LENGTH} characters ({narrative.trim().length} entered).
+                    At least {MIN_LENGTH} characters excluding leading/trailing spaces (
+                    {narrative.trim().length} entered).
                   </Field.HelperText>
                 </Field.Root>
 
                 <div>
                   <Button
                     type="submit"
-                    bg="#B8421B"
-                    color="#FFFFFF"
-                    _hover={{ bg: "#9A3412" }}
-                    _active={{ bg: "#7C2D12" }}
+                    bg="brand.solid"
+                    color="brand.contrast"
+                    _hover={{ bg: "brand.fg" }}
+                    _active={{ bg: "brand.700" }}
                     size="lg"
                     loading={busy}
                     loadingText="Analysing…"
@@ -245,11 +263,13 @@ export default function SkillAssessment() {
                         py={1.5}
                         textAlign="left"
                         maxW="full"
+                        minW={0}
+                        overflowWrap="anywhere"
                         variant={selected ? "solid" : "outline"}
-                        bg={selected ? "#0F5E59" : "bg.panel"}
-                        color={selected ? "#FFFFFF" : "fg"}
-                        borderColor={selected ? "#0F5E59" : "#6B7280"}
-                        _hover={selected ? { bg: "#0C4C48" } : { bg: "bg.subtle" }}
+                        bg={selected ? "forest.solid" : "bg.panel"}
+                        color={selected ? "forest.contrast" : "fg"}
+                        borderColor={selected ? "forest.solid" : "#6B7280"}
+                        _hover={selected ? { bg: "forest.fg" } : { bg: "bg.subtle" }}
                         aria-pressed={selected}
                         onClick={() => setAssessment(item)}
                       >
@@ -283,8 +303,10 @@ export default function SkillAssessment() {
                 <EngineBadge engineUsed={assessment.engine_used} />
               </Flex>
 
-              <Stack gap={3}>
-                <Text fontSize="lg">{assessment.result.summary}</Text>
+              <Stack gap={3} minW={0}>
+                <Text fontSize="lg" overflowWrap="anywhere">
+                  {assessment.result.summary}
+                </Text>
                 <Flex gap={6} wrap="wrap" align="center">
                   <Text>
                     Estimated readiness:{" "}
@@ -293,7 +315,7 @@ export default function SkillAssessment() {
                     </Text>
                   </Text>
                   {assessment.target_role ? (
-                    <Text color="fg.muted">
+                    <Text color="fg.muted" overflowWrap="anywhere">
                       Target role: <strong>{assessment.target_role}</strong>
                     </Text>
                   ) : null}
@@ -301,7 +323,7 @@ export default function SkillAssessment() {
               </Stack>
 
               <SimpleGrid columns={{ base: 1, md: 2 }} gap={6}>
-                <Stack gap={3}>
+                <Stack gap={3} minW={0}>
                   <Heading as="h3" size="md">
                     Detected skills
                   </Heading>
@@ -309,12 +331,12 @@ export default function SkillAssessment() {
                     <List.Root gap={2} pl={4}>
                       {withStableKeys(assessment.result.skills, (skill) => skill.name).map(
                         ({ key, item: skill }) => (
-                          <List.Item key={key}>
-                            <Text fontWeight="medium">
+                          <List.Item key={key} minW={0} overflowWrap="anywhere">
+                            <Text fontWeight="medium" overflowWrap="anywhere">
                               {skill.name} — {skill.level} ({skill.category})
                             </Text>
                             {skill.evidence ? (
-                              <Text fontSize="sm" color="fg.muted">
+                              <Text fontSize="sm" color="fg.muted" overflowWrap="anywhere">
                                 Evidence: {skill.evidence}
                               </Text>
                             ) : null}
@@ -327,8 +349,8 @@ export default function SkillAssessment() {
                   )}
                 </Stack>
 
-                <Stack gap={5}>
-                  <Stack gap={2}>
+                <Stack gap={5} minW={0}>
+                  <Stack gap={2} minW={0}>
                     <Heading as="h3" size="md">
                       Strengths
                     </Heading>
@@ -336,7 +358,9 @@ export default function SkillAssessment() {
                       <List.Root gap={1} pl={4}>
                         {withStableKeys(assessment.result.strengths, (s) => s).map(
                           ({ key, item: strength }) => (
-                            <List.Item key={key}>{strength}</List.Item>
+                            <List.Item key={key} minW={0} overflowWrap="anywhere">
+                              {strength}
+                            </List.Item>
                           ),
                         )}
                       </List.Root>
@@ -345,7 +369,7 @@ export default function SkillAssessment() {
                     )}
                   </Stack>
 
-                  <Stack gap={2}>
+                  <Stack gap={2} minW={0}>
                     <Heading as="h3" size="md">
                       Gaps to close
                     </Heading>
@@ -353,7 +377,9 @@ export default function SkillAssessment() {
                       <List.Root gap={1} pl={4}>
                         {withStableKeys(assessment.result.gaps, (g) => g).map(
                           ({ key, item: gap }) => (
-                            <List.Item key={key}>{gap}</List.Item>
+                            <List.Item key={key} minW={0} overflowWrap="anywhere">
+                              {gap}
+                            </List.Item>
                           ),
                         )}
                       </List.Root>
@@ -362,7 +388,7 @@ export default function SkillAssessment() {
                     )}
                   </Stack>
 
-                  <Stack gap={2}>
+                  <Stack gap={2} minW={0}>
                     <Heading as="h3" size="md">
                       Recommended roles
                     </Heading>
@@ -370,7 +396,9 @@ export default function SkillAssessment() {
                       <List.Root gap={1} pl={4}>
                         {withStableKeys(assessment.result.recommended_roles, (r) => r).map(
                           ({ key, item: role }) => (
-                            <List.Item key={key}>{role}</List.Item>
+                            <List.Item key={key} minW={0} overflowWrap="anywhere">
+                              {role}
+                            </List.Item>
                           ),
                         )}
                       </List.Root>
@@ -384,11 +412,11 @@ export default function SkillAssessment() {
               <Flex gap={5} wrap="wrap" pt={2} borderTopWidth="1px" borderColor="border.subtle">
                 <Text>
                   Ready for the next step?{" "}
-                  <Link asChild color="#9A3412" fontWeight="semibold" textDecoration="underline">
+                  <Link asChild color="brand.fg" fontWeight="semibold" textDecoration="underline">
                     <RouterLink to="/learning-path">Generate your learning path</RouterLink>
                   </Link>
                 </Text>
-                <Link asChild color="#0F5E59" fontWeight="semibold" textDecoration="underline">
+                <Link asChild color="forest.solid" fontWeight="semibold" textDecoration="underline">
                   <RouterLink to="/market">Explore market insights</RouterLink>
                 </Link>
               </Flex>

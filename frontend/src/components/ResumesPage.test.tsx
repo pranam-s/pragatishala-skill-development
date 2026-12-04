@@ -152,6 +152,64 @@ describe("ResumesPage", () => {
     await user.click(screen.getByRole("button", { name: /save resume/i }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/headline cannot be empty/i);
+    expect(headlineInput).toHaveAttribute("aria-invalid", "true");
     expect(updateSpy).not.toHaveBeenCalled();
+  });
+
+  it("validates non-empty editTitle, disables selector while saving, and manages editStatus cleanly", async () => {
+    const user = userEvent.setup();
+    let resolveUpdate!: (value: Resume) => void;
+    const updateSpy = vi.spyOn(api, "updateResume").mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveUpdate = resolve;
+        }),
+    );
+
+    const secondResume: Resume = {
+      ...sampleResume,
+      id: 12,
+      title: "Data CV",
+      target_role: "Data Analyst",
+    };
+    await renderSignedIn([sampleResume, secondResume]);
+
+    const titleInput = await screen.findByLabelText(/edit title/i);
+    await waitFor(() => expect(titleInput).toHaveValue("Backend CV"));
+
+    // Persistent role="status" exists before saving, initially empty.
+    const statusBox = screen.getByRole("status");
+    expect(statusBox).toBeEmptyDOMElement();
+
+    // Selected card has aria-labelledby matching the selected resume heading.
+    const heading = screen.getByRole("heading", { level: 2, name: "Backend CV" });
+    expect(heading.closest("[aria-labelledby]")).toHaveAttribute("aria-labelledby", heading.id);
+
+    // Empty editTitle triggers inline role="alert" and aria-invalid="true" without PATCH.
+    await user.clear(titleInput);
+    await user.click(screen.getByRole("button", { name: /save resume/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/resume title cannot be empty/i);
+    expect(titleInput).toHaveAttribute("aria-invalid", "true");
+    expect(updateSpy).not.toHaveBeenCalled();
+
+    // Valid edit disables saved-resume selector buttons while saving.
+    await user.type(titleInput, "Backend CV Updated");
+    expect(titleInput).not.toHaveAttribute("aria-invalid", "true");
+    await user.click(screen.getByRole("button", { name: /save resume/i }));
+
+    const secondSelector = screen.getByRole("button", { name: /Data CV/i });
+    expect(secondSelector).toBeDisabled();
+
+    resolveUpdate({ ...sampleResume, title: "Backend CV Updated" });
+    await waitFor(() => {
+      expect(statusBox).toHaveTextContent("Resume saved.");
+    });
+    expect(secondSelector).toBeEnabled();
+    // Top drafting live region does not duplicate "Resume saved."
+    expect(screen.queryByText(/Resume #11 saved\./i)).not.toBeInTheDocument();
+
+    // Editing an input clears the saved status banner.
+    await user.type(screen.getByLabelText(/professional summary/i), " More detail.");
+    expect(statusBox).toBeEmptyDOMElement();
   });
 });

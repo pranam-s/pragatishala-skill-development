@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
@@ -23,7 +23,13 @@ describe("Navbar", () => {
   it("renders all feature links and logs out cleanly when signed in", async () => {
     const user = userEvent.setup();
     vi.spyOn(api, "me").mockResolvedValue(mockUser);
-    const logoutSpy = vi.spyOn(api, "logout").mockResolvedValue(undefined);
+    let resolveLogout!: () => void;
+    const logoutSpy = vi.spyOn(api, "logout").mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLogout = resolve;
+        }),
+    );
 
     renderWithProviders(<Navbar />, { route: "/resumes", withUser: true });
 
@@ -35,7 +41,15 @@ describe("Navbar", () => {
     expect(screen.getByRole("link", { name: /^profile$/i })).toBeInTheDocument();
     expect(screen.getByText(/signed in as asha@example\.com/i)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /log out/i }));
+    const logoutButton = screen.getByRole("button", { name: /log out/i });
+    await user.click(logoutButton);
+    expect(logoutButton).toBeDisabled();
+    await act(async () => {
+      resolveLogout();
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /log out/i })).not.toBeInTheDocument();
+    });
     expect(logoutSpy).toHaveBeenCalledWith("refresh-token");
   });
 });

@@ -11,12 +11,16 @@ import {
 } from "@chakra-ui/react";
 import type { FormEvent } from "react";
 import { useState } from "react";
-import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
+import { Link as RouterLink, useLocation, useNavigate } from "react-router";
 import { EXPERIENCE_LEVELS } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { resolveSafeRedirect } from "../utils/navigation";
+import { EMAIL_PATTERN } from "../utils/validation";
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+interface AlertState {
+  message: string;
+  nonce: number;
+}
 
 /**
  * Registration page. Creates the account, signs the user in, and routes them
@@ -33,22 +37,30 @@ export default function RegistrationPage() {
   const [password, setPassword] = useState("");
   const [targetRole, setTargetRole] = useState("");
   const [experienceLevel, setExperienceLevel] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<AlertState | null>(null);
+  const [invalidField, setInvalidField] = useState<"email" | "password" | null>(null);
   const [busy, setBusy] = useState(false);
 
   const from = resolveSafeRedirect((location.state as { from?: unknown } | null)?.from);
 
+  function showError(message: string) {
+    setErrorState((prev) => ({ message, nonce: (prev?.nonce ?? 0) + 1 }));
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError(null);
+    setErrorState(null);
+    setInvalidField(null);
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !EMAIL_PATTERN.test(trimmedEmail)) {
-      setError("Please enter a valid email address.");
+      setInvalidField("email");
+      showError("Please enter a valid email address.");
       return;
     }
     if (password.length < 8) {
-      setError("Password must be at least 8 characters long.");
+      setInvalidField("password");
+      showError("Password must be at least 8 characters long.");
       return;
     }
 
@@ -63,7 +75,7 @@ export default function RegistrationPage() {
       });
       navigate(from, { replace: true });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to create the account.");
+      showError(cause instanceof Error ? cause.message : "Unable to create the account.");
     } finally {
       setBusy(false);
     }
@@ -89,8 +101,9 @@ export default function RegistrationPage() {
             </Text>
           </Stack>
 
-          {error ? (
+          {errorState ? (
             <Box
+              key={errorState.nonce}
               role="alert"
               bg="#FEF2F2"
               borderWidth="1px"
@@ -99,7 +112,7 @@ export default function RegistrationPage() {
               p={3}
             >
               <Text color="fg.error" fontWeight="semibold">
-                {error}
+                {errorState.message}
               </Text>
             </Box>
           ) : null}
@@ -112,6 +125,7 @@ export default function RegistrationPage() {
                   type="text"
                   name="name"
                   autoComplete="name"
+                  maxLength={200}
                   bg="bg.panel"
                   borderColor="#6B7280"
                   value={fullName}
@@ -120,7 +134,7 @@ export default function RegistrationPage() {
                 />
               </Field.Root>
 
-              <Field.Root id="register-email" required>
+              <Field.Root id="register-email" required invalid={invalidField === "email"}>
                 <Field.Label>
                   Email address <Field.RequiredIndicator />
                 </Field.Label>
@@ -128,15 +142,19 @@ export default function RegistrationPage() {
                   type="email"
                   name="email"
                   autoComplete="email"
+                  maxLength={320}
                   bg="bg.panel"
                   borderColor="#6B7280"
                   value={email}
-                  onChange={(event) => setEmail(event.target.value)}
+                  onChange={(event) => {
+                    setEmail(event.target.value);
+                    if (invalidField === "email") setInvalidField(null);
+                  }}
                   disabled={busy}
                 />
               </Field.Root>
 
-              <Field.Root id="register-password" required>
+              <Field.Root id="register-password" required invalid={invalidField === "password"}>
                 <Field.Label>
                   Password <Field.RequiredIndicator />
                 </Field.Label>
@@ -144,10 +162,15 @@ export default function RegistrationPage() {
                   type="password"
                   name="password"
                   autoComplete="new-password"
+                  minLength={8}
+                  maxLength={128}
                   bg="bg.panel"
                   borderColor="#6B7280"
                   value={password}
-                  onChange={(event) => setPassword(event.target.value)}
+                  onChange={(event) => {
+                    setPassword(event.target.value);
+                    if (invalidField === "password") setInvalidField(null);
+                  }}
                   disabled={busy}
                 />
                 <Field.HelperText color="fg.muted">At least 8 characters.</Field.HelperText>
@@ -159,6 +182,7 @@ export default function RegistrationPage() {
                   type="text"
                   name="target-role"
                   placeholder="e.g. Data Analyst"
+                  maxLength={120}
                   bg="bg.panel"
                   borderColor="#6B7280"
                   value={targetRole}
@@ -190,10 +214,10 @@ export default function RegistrationPage() {
 
               <Button
                 type="submit"
-                bg="#B8421B"
-                color="#FFFFFF"
-                _hover={{ bg: "#9A3412" }}
-                _active={{ bg: "#7C2D12" }}
+                bg="brand.solid"
+                color="brand.contrast"
+                _hover={{ bg: "brand.fg" }}
+                _active={{ bg: "brand.700" }}
                 size="lg"
                 loading={busy}
                 loadingText="Creating account…"
@@ -206,7 +230,7 @@ export default function RegistrationPage() {
 
           <Text fontSize="sm">
             Already have an account?{" "}
-            <Link asChild color="#9A3412" fontWeight="semibold" textDecoration="underline">
+            <Link asChild color="brand.fg" fontWeight="semibold" textDecoration="underline">
               <RouterLink to="/login" state={location.state}>
                 Sign in
               </RouterLink>

@@ -1,5 +1,6 @@
 import { Box, Button, Container, Flex, HStack, Link, Text } from "@chakra-ui/react";
-import { NavLink as RouterNavLink, useNavigate } from "react-router-dom";
+import { useState } from "react";
+import { NavLink as RouterNavLink, useNavigate } from "react-router";
 import { useAuth } from "../auth/AuthContext";
 import BrandMark from "./BrandMark";
 
@@ -24,13 +25,13 @@ const navLinkStyles = {
   borderBottomWidth: "2px",
   borderBottomColor: "transparent",
   _hover: {
-    color: "#9A3412",
+    color: "brand.fg",
     textDecoration: "underline",
   },
   "&[aria-current='page']": {
     fontWeight: "bold",
-    color: "#9A3412",
-    borderBottomColor: "#B8421B",
+    color: "brand.fg",
+    borderBottomColor: "brand.solid",
   },
 } as const;
 
@@ -42,10 +43,17 @@ const navLinkStyles = {
 export default function Navbar() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const [loggingOut, setLoggingOut] = useState(false);
 
   async function handleLogout() {
-    await logout();
-    navigate("/login");
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logout();
+      navigate("/login", { replace: true });
+    } finally {
+      setLoggingOut(false);
+    }
   }
 
   return (
@@ -69,7 +77,7 @@ export default function Navbar() {
             fontWeight="bold"
             color="fg"
             textDecoration="none"
-            _hover={{ color: "#9A3412", textDecoration: "none" }}
+            _hover={{ color: "brand.fg", textDecoration: "none" }}
           >
             <RouterNavLink to={user ? "/assessment" : "/"}>
               <BrandMark size={28} />
@@ -87,8 +95,8 @@ export default function Navbar() {
                     </Link>
                   </Box>
                 ))}
-                <Box as="li">
-                  <Text as="span" fontSize="sm" color="fg.muted">
+                <Box as="li" minW={0} maxW="full">
+                  <Text as="span" fontSize="sm" color="fg.muted" overflowWrap="anywhere">
                     Signed in as {user.email}
                   </Text>
                 </Box>
@@ -101,6 +109,7 @@ export default function Navbar() {
                     color="fg"
                     bg="bg.panel"
                     _hover={{ bg: "bg.subtle", borderColor: "fg" }}
+                    disabled={loggingOut}
                     onClick={handleLogout}
                   >
                     Log out
@@ -124,11 +133,11 @@ export default function Navbar() {
                     borderRadius="md"
                     fontSize="sm"
                     fontWeight="bold"
-                    bg="#B8421B"
-                    color="#FFFFFF"
+                    bg="brand.solid"
+                    color="brand.contrast"
                     textDecoration="none"
-                    _hover={{ bg: "#9A3412", textDecoration: "none" }}
-                    _active={{ bg: "#7C2D12" }}
+                    _hover={{ bg: "brand.fg", textDecoration: "none" }}
+                    _active={{ bg: "brand.700" }}
                   >
                     <RouterNavLink to="/register">Register</RouterNavLink>
                   </Link>
