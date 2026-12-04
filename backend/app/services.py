@@ -14,7 +14,7 @@ from app.ai.engine import RULE_BASED, SkillEngine
 from app.config import get_settings
 from app.deps import get_user_by_email, user_id_from_subject
 from app.email import EmailMessage, EmailSender
-from app.events import EventBus
+from app.events import EventBusProtocol
 from app.models import (
     AccountActionToken,
     Assessment,
@@ -459,7 +459,7 @@ async def update_profile(session: AsyncSession, user: User, payload: UserUpdate)
 
 async def run_assessment(
     session: AsyncSession,
-    bus: EventBus,
+    bus: EventBusProtocol,
     engine: SkillEngine,
     user: User,
     payload: AssessmentCreate,
@@ -525,7 +525,7 @@ async def get_assessment(session: AsyncSession, user_id: int, assessment_id: int
 
 async def generate_learning_path(
     session: AsyncSession,
-    bus: EventBus,
+    bus: EventBusProtocol,
     engine: SkillEngine,
     user: User,
     payload: LearningPathCreate,
@@ -604,7 +604,7 @@ async def get_learning_path(session: AsyncSession, user_id: int, path_id: int) -
 
 async def generate_resume(
     session: AsyncSession,
-    bus: EventBus,
+    bus: EventBusProtocol,
     engine: SkillEngine,
     user: User,
     payload: ResumeGenerateRequest,

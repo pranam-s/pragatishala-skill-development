@@ -12,15 +12,25 @@ from app.ai.engine import SkillEngine
 from app.config import get_settings
 from app.database import get_session, get_session_factory
 from app.email import EmailSender, build_email_sender
-from app.events import EventBus, get_event_bus
+from app.events import EventBusProtocol
+from app.events import get_event_bus as get_default_event_bus
 from app.models import User
-from app.ratelimit import SlidingWindowLimiter
+from app.ratelimit import RateLimiter
 from app.security import TokenError, decode_token
 
 oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 
+
+def get_event_bus(request: Request) -> EventBusProtocol:
+    """Return the configured event bus (falling back to the in-process singleton)."""
+    bus = getattr(request.app.state, "event_bus", None)
+    if bus is not None:
+        return cast(EventBusProtocol, bus)
+    return get_default_event_bus()
+
+
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
-BusDep = Annotated[EventBus, Depends(get_event_bus)]
+BusDep = Annotated[EventBusProtocol, Depends(get_event_bus)]
 OptionalOAuth2Bearer = Annotated[str | None, Depends(oauth2_scheme_optional)]
 
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -32,9 +42,9 @@ def get_skill_engine(request: Request) -> SkillEngine:
     return engine
 
 
-def get_refresh_limiter(request: Request) -> SlidingWindowLimiter:
+def get_refresh_limiter(request: Request) -> RateLimiter:
     """Return the per-user market-refresh rate limiter."""
-    limiter: SlidingWindowLimiter = request.app.state.refresh_limiter
+    limiter: RateLimiter = request.app.state.refresh_limiter
     return limiter
 
 
@@ -47,7 +57,7 @@ def get_email_sender(request: Request) -> EmailSender:
 
 
 EngineDep = Annotated[SkillEngine, Depends(get_skill_engine)]
-RefreshLimiterDep = Annotated[SlidingWindowLimiter, Depends(get_refresh_limiter)]
+RefreshLimiterDep = Annotated[RateLimiter, Depends(get_refresh_limiter)]
 EmailSenderDep = Annotated[EmailSender, Depends(get_email_sender)]
 
 

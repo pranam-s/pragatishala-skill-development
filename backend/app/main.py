@@ -6,9 +6,11 @@ Run locally with::
 """
 
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
+from typing import cast
 
 import httpx
+import redis.asyncio as aioredis
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.datastructures import MutableHeaders
@@ -20,10 +22,13 @@ from app.ai.provider import build_provider
 from app.config import get_settings
 from app.database import dispose_engine, init_db
 from app.email import build_email_sender
+from app.events import EventBus, EventBusProtocol, RedisEventBus
 from app.ratelimit import (
     AUTH_BUCKET,
     GENERATION_BUCKET,
+    RateLimiter,
     RateLimitMiddleware,
+    RedisSlidingWindowLimiter,
     SlidingWindowLimiter,
 )
 from app.routers import assessments, auth, events, health, learning_paths, market, resumes, users
@@ -65,18 +70,60 @@ class SecurityHeadersMiddleware:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Start up: configure the AI engine and create tables; dispose on shutdown."""
+    """Start up: configure engines, optional Redis scaling, and DB; dispose on shutdown."""
     settings = get_settings()
     http_client = httpx.AsyncClient(timeout=settings.ai_timeout_seconds)
-    try:
+    has_prev_rate_limiter = hasattr(app.state, "rate_limiter")
+    prev_rate_limiter = getattr(app.state, "rate_limiter", None)
+    has_prev_refresh_limiter = hasattr(app.state, "refresh_limiter")
+    prev_refresh_limiter = getattr(app.state, "refresh_limiter", None)
+    has_prev_event_bus = hasattr(app.state, "event_bus")
+    prev_event_bus = getattr(app.state, "event_bus", None)
+
+    def _restore_state() -> None:
+        if has_prev_rate_limiter:
+            app.state.rate_limiter = prev_rate_limiter
+        elif hasattr(app.state, "rate_limiter"):
+            delattr(app.state, "rate_limiter")
+        if has_prev_refresh_limiter:
+            app.state.refresh_limiter = prev_refresh_limiter
+        elif hasattr(app.state, "refresh_limiter"):
+            delattr(app.state, "refresh_limiter")
+        if has_prev_event_bus:
+            app.state.event_bus = prev_event_bus
+        elif hasattr(app.state, "event_bus"):
+            delattr(app.state, "event_bus")
+        if hasattr(app.state, "redis_client"):
+            delattr(app.state, "redis_client")
+
+    async with AsyncExitStack() as stack:
+        stack.callback(_restore_state)
+        stack.push_async_callback(dispose_engine)
+        stack.push_async_callback(http_client.aclose)
+
         app.state.http_client = http_client
         app.state.skill_engine = SkillEngine(build_provider(settings, client=http_client))
         app.state.email_sender = build_email_sender(settings)
+        if settings.redis_url is not None:
+            redis_client = aioredis.from_url(settings.redis_url, decode_responses=True)
+            stack.push_async_callback(redis_client.aclose)
+            app.state.redis_client = redis_client
+            event_bus: EventBusProtocol = RedisEventBus(
+                redis_client, key_prefix=settings.redis_key_prefix
+            )
+            app.state.rate_limiter = RedisSlidingWindowLimiter(
+                redis_client, key_prefix=settings.redis_key_prefix
+            )
+            app.state.refresh_limiter = RedisSlidingWindowLimiter(
+                redis_client, key_prefix=settings.redis_key_prefix
+            )
+        else:
+            event_bus = EventBus()
+        stack.push_async_callback(event_bus.aclose)
+        app.state.event_bus = event_bus
+        await event_bus.start()
         await init_db()
         yield
-    finally:
-        await http_client.aclose()
-        await dispose_engine()
 
 
 def _rate_limits() -> dict[str, int]:
@@ -107,7 +154,7 @@ def create_app() -> FastAPI:
     app.state.refresh_limiter = SlidingWindowLimiter()
     app.add_middleware(
         RateLimitMiddleware,
-        limiter=app.state.rate_limiter,
+        limiter=lambda: cast(RateLimiter, app.state.rate_limiter),
         limits=_rate_limits,
     )
     app.add_middleware(

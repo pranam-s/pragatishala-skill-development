@@ -4,20 +4,22 @@
 
 ```text
 +--------------------+         +------------------------------------------+
-| React 19 SPA       | /api/v1 | FastAPI (uvicorn, single process)        |
+| React 19 SPA       | /api/v1 | FastAPI (uvicorn, 1 or N workers)        |
 | (Vite build)       |-------->|                                          |
 |  - api client      | JSON +  | routers --> services --> SQLAlchemy 2.1  |
 |  - AuthContext     | SSE     |                |             (async)     |
-|  - Chakra UI v3    |<--------| deps (auth/session/engine/bus)           |
+|  - Chakra UI v3    |<--------| deps (auth/session/engine/bus/limiter)   |
 +--------------------+         |                                          |
                                | SkillEngine --> LLM provider (optional)  |
                                |      |      \-> rule-based fallback      |
                                |      v                                   |
-                               | EventBus (in-process) --> SSE streams    |
+                               | EventBus / RedisEventBus --> SSE streams |
+                               | RateLimitMiddleware / Redis limiter      |
                                +--------------------+---------------------+
                                                     |
-                                                    v
-                                          SQLite (dev) / MySQL (prod)
+                                  +-----------------+-----------------+
+                                  v                                   v
+                        SQLite (dev) / MySQL (prod)       Redis (optional: pub/sub + limits)
 ```
 
 ## Backend
@@ -30,7 +32,7 @@ Domain rules, ownership checks, database persistence, token lifecycle, and event
 
 ORM persistence models (`backend/app/models.py`) and Pydantic transport schemas (`backend/app/schemas.py`) stay separate, converting at the boundary with `model_validate`.
 
-Shared FastAPI dependencies live in `backend/app/deps.py` as `Annotated` aliases (`SessionDep`, `CurrentUser`, `OptionalCurrentUser`, `CurrentUserStateless`, `EngineDep`, `BusDep`, `EmailSenderDep`).
+Shared FastAPI dependencies live in `backend/app/deps.py` as `Annotated` aliases (`SessionDep`, `CurrentUser`, `OptionalCurrentUser`, `CurrentUserStateless`, `EngineDep`, `BusDep`, `RefreshLimiterDep`, `EmailSenderDep`).
 
 ### SkillEngine (AI and offline fallback)
 
@@ -50,11 +52,11 @@ Tokens are HS-family JWTs (HS256 by default, `jwt_algorithm` restricted to `HS25
 
 The signing secret must be at least 32 bytes, pass a substring denylist of known placeholders, and meet an entropy floor enforced at startup ([ADR 0006](adr/0006-jwt-secret-policy.md)).
 
-`SecurityHeadersMiddleware` attaches `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: strict-origin-when-cross-origin` on every HTTP response, plus `Cache-Control: no-store` on `/api/v1/auth/*` routes. `RateLimitMiddleware` sits inside `CORSMiddleware` so 429 responses retain CORS headers ([ADR 0007](adr/0007-rate-limiting.md)).
+`SecurityHeadersMiddleware` attaches `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: strict-origin-when-cross-origin` on every HTTP response, plus `Cache-Control: no-store` on `/api/v1/auth/*` routes. `RateLimitMiddleware` sits inside `CORSMiddleware` so 429 responses retain CORS headers, using `SlidingWindowLimiter` in single-worker mode or `RedisSlidingWindowLimiter` (atomic sorted-set Lua script) when `PRAGATISHALA_REDIS_URL` is set ([ADR 0007](adr/0007-rate-limiting.md)).
 
 ### Realtime SSE
 
-`EventBus` maintains bounded per-user `asyncio.Queue` subscribers (`maxsize=100`) capped at `MAX_SUBSCRIBERS_PER_USER = 5` concurrent connections per user and `MAX_TRACKED_USERS = 10_000` sequence entries. Full queues drop events with a warning while stamping a monotonic per-user `seq` so clients can detect gaps and re-sync via REST.
+Both `EventBus` (in-process default) and `RedisEventBus` (enabled when `PRAGATISHALA_REDIS_URL` is configured) implement `EventBusProtocol`. Each maintains bounded per-user `asyncio.Queue` subscribers (`maxsize=100`) capped at `MAX_SUBSCRIBERS_PER_USER = 5` concurrent connections per user. Full queues drop events with a warning while stamping a monotonic per-user `seq` so clients can detect gaps and re-sync via REST. In multi-worker mode, `RedisEventBus` allocates sequence numbers with Redis `INCR` and fans events across workers over dynamic per-user Redis pub/sub channels.
 
 `GET /api/v1/events` resolves the caller with `CurrentUserStateless` so the pooled database session closes before streaming starts, sanitizes CR/LF in event fields, sends periodic keep-alive comments, and unsubscribes reliably via `weakref.finalize` and a `BackgroundTask` cleanup hook ([ADR 0004](adr/0004-realtime.md)).
 
@@ -77,8 +79,8 @@ Routes cover public paths (`/`, `/login`, `/register`, `/forgot-password`, `/res
 1. [Backend stack: Python 3.13 and FastAPI, managed with uv](adr/0001-backend-stack.md)
 2. [Authentication: HttpOnly cookies, CSRF, Argon2id, account recovery](adr/0002-authentication.md)
 3. [Database: create_all now, Alembic later](adr/0003-database-migrations.md)
-4. [Realtime: in-process SSE bus, Redis pub/sub later](adr/0004-realtime.md)
+4. [Realtime: SSE bus with optional Redis pub/sub](adr/0004-realtime.md)
 5. [AI: provider-agnostic clients with deterministic offline fallback](adr/0005-ai-fallback.md)
 6. [JWT signing secret policy: placeholders and entropy rejected](adr/0006-jwt-secret-policy.md)
-7. [In-process sliding-window rate limiting](adr/0007-rate-limiting.md)
+7. [Sliding-window rate limiting and SSE stream cap](adr/0007-rate-limiting.md)
 8. [Startup schema upgrades: create_all plus versioned ALTERs](adr/0008-startup-schema-upgrades.md)

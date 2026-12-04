@@ -17,6 +17,7 @@ dependencies = [
     "python-multipart>=0.0.32",
     "sqlalchemy[asyncio]>=2.1.9",
     "uvicorn[standard]>=0.55.0",
+    "redis>=5.2.0",
 ]
 
 [project.optional-dependencies]

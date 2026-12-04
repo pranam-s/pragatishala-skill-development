@@ -11,7 +11,7 @@ from starlette.background import BackgroundTask
 
 from app.config import get_settings
 from app.deps import BusDep, CurrentUserStateless
-from app.events import EventBus, TooManySubscribersError
+from app.events import EventBusProtocol, TooManySubscribersError
 
 router = APIRouter(prefix="/events", tags=["events"])
 
@@ -31,7 +31,7 @@ class _EventStream:
 
     def __init__(
         self,
-        bus: EventBus,
+        bus: EventBusProtocol,
         user_id: int,
         queue: asyncio.Queue[dict[str, Any]],
         keepalive: float,
@@ -89,6 +89,7 @@ async def stream_events(current_user: CurrentUserStateless, bus: BusDep) -> Stre
 
     stream = _EventStream(bus, current_user.id, queue, keepalive)
     try:
+        await bus.ensure_subscribed(current_user.id)
         return StreamingResponse(
             stream,
             media_type="text/event-stream",

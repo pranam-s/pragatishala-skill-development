@@ -63,6 +63,7 @@ The Vite dev server proxies `/api/*` requests to `http://127.0.0.1:8000`. For se
 | --- | --- | --- |
 | `PRAGATISHALA_JWT_SECRET_KEY` | Signing key for HS-family JWTs (`secrets.token_urlsafe(48)`) | Required |
 | `PRAGATISHALA_DATABASE_URL` | SQLAlchemy async URL (`sqlite+aiosqlite` or `mysql+aiomysql`) | Local SQLite (WAL) |
+| `PRAGATISHALA_REDIS_URL` | Optional Redis URL (`redis://` or `rediss://`) for multi-worker SSE and rate limiting | Unset (in-process) |
 | `PRAGATISHALA_AI_PROVIDER` | LLM backend (`openai`, `anthropic`, or unset for offline rules) | Offline fallback |
 | `PRAGATISHALA_OPENAI_API_KEY` | Key for OpenAI or an OpenAI-compatible `base_url` | Unset |
 | `PRAGATISHALA_ANTHROPIC_API_KEY` | Key for the Anthropic Messages API | Unset |
@@ -112,11 +113,11 @@ backend/
     deps.py      # Annotated dependency aliases and cookie/CSRF auth extractors
     email.py     # EmailSender abstraction (console, noop, SMTP)
     models.py    # ORM tables (User, RefreshToken, AccountActionToken, Assessment, LearningPath, Resume, MarketReport)
-    ratelimit.py # in-process ASGI sliding-window rate limiter
+    ratelimit.py # in-process and Redis-backed ASGI sliding-window rate limiters
     schemas.py   # Pydantic request and response contracts
     security.py  # Argon2id hashing (worker-thread offloaded) and JWT encoding/decoding
     services.py  # domain logic, ownership checks, token rotation/revocation, event dispatch
-    events.py    # bounded per-user SSE bus
+    events.py    # bounded per-user SSE buses (in-process and Redis pub/sub)
   tests/         # unit, API integration, and Hypothesis property tests
 frontend/
   src/
