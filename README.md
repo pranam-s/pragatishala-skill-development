@@ -1,63 +1,53 @@
 # PragatiShala
 
-PragatiShala is a skill-development platform for Indian learners. Describe your background in plain language and the application produces a structured skill assessment, a milestone-based learning path, an AI-drafted resume, and Indian role market insights.
+PragatiShala is a career-readiness application for Indian learners. Describe your experience in plain language and it scores your skills against a target role, builds a milestone learning path, drafts an editable resume, and pulls role demand and INR salary benchmarks.
 
-Every user flow is built to be keyboard-operable and screen-reader friendly, using semantic HTML, explicit field labels, polite live regions for status updates, and automated WCAG 2.1 AA checks.
+Every workflow runs offline against curated rule-based data when no LLM keys are configured, and updates arrive over per-user Server-Sent Events (`/api/v1/events`).
 
-## Current status
+![PragatiShala skill assessment page showing a 76/100 readiness score, detected skills with evidence counts, skill gaps, recommended roles, the offline rule-based engine badge, and a live activity banner](docs/screenshots/05-assessment-result.png)
 
-All backend and frontend quality gates pass on this revision:
+## Contents
 
-- Backend: 376 pytest tests passed with 98.73% line and branch coverage on `app`, plus clean runs from Ruff, strict mypy, deptry, and vulture.
-- Frontend: 80 Vitest tests passed, plus clean runs from Biome, `tsc -b --noEmit`, knip, Vite production build, and Playwright with `@axe-core/playwright`.
+- [How it works](#how-it-works)
+- [Quickstart](#quickstart)
+- [Configuration](#configuration)
+- [Accessibility](#accessibility)
+- [Checks](#checks)
+- [Repository layout](#repository-layout)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
+- [License](#license)
 
-Features working end-to-end across the API and React SPA:
+## How it works
 
-- Account lifecycle: registration, OAuth2 password login, JWT access and refresh token pairs with server-side single-use rotation and reuse detection, `/auth/logout` revocation, and profile updates.
-- Skill assessment: submit a 20 to 8,000 character narrative, match against target roles including `related_titles` aliases (such as Backend Developer to Software Engineer), and inspect detected skills, strengths, gaps, recommended roles, readiness score, and saved history.
-- Learning paths: generate an ordered roadmap of up to 8 modules with milestones, estimated hours, and learning resources from any saved assessment, and switch between saved paths.
-- Resume builder: draft structured resumes at `/resumes` from a target role, skills, and background notes, then browse saved drafts and edit details inline.
-- Market insights: inspect demand levels, INR salary benchmarks, growth outlook, top and trending skills, typical employers, and certifications at `/market`, backed by a 24-hour role cache and a per-user hourly refresh budget.
-- Realtime activity: per-user Server-Sent Events stream (`/api/v1/events`) announcing completed assessments, learning paths, and resumes in a live status banner without polling.
-- Online AI or offline fallback: configured OpenAI-compatible or Anthropic API keys power strict schema-validated LLM generation, and when no keys are set a deterministic offline rule-based engine runs every feature and records `engine_used`.
+On `/assessment`, a learner submits a 20 to 8,000 character background summary and an optional target role. `SkillEngine` resolves aliases through `related_titles` (mapping titles such as *Backend Developer* to *Software Engineer*), computes readiness from 0 to 100, and lists detected skills alongside gaps. From any saved assessment, `/learning-path` builds up to 8 study modules with milestones, hour estimates, and resource links.
 
-Work deferred to future phases is tracked in [docs/roadmap.md](docs/roadmap.md) and [docs/limitations.md](docs/limitations.md), including OAuth social login, email verification, password reset, Alembic migrations, Redis pub/sub, and Docker packaging.
+Two more tools sit beside the roadmap: `/resumes` generates structured resume drafts (`headline`, `professional_summary`, `skills`, `experience`, `education`, `projects`) with inline partial `PATCH` updates, while `/market` reports Indian demand levels, INR salary bands, growth outlook, trending skills, employers, and certifications behind a 24-hour cache and an hourly per-user refresh limit. Whenever an assessment, learning path, or resume finishes saving, `/api/v1/events` pushes an event to a polite live banner in the UI.
 
-## Tech stack
+When `PRAGATISHALA_OPENAI_API_KEY` or `PRAGATISHALA_ANTHROPIC_API_KEY` is set, `SkillEngine` wraps user text in `<user_data>` tags and validates provider JSON against Pydantic schemas. When keys are unset, or if a provider times out or returns invalid JSON, it drops back to the deterministic rule engine (`backend/app/ai/skills_data.py`) and stores `engine_used` on the record.
 
-| Layer | Choice |
-| --- | --- |
-| Backend | Python 3.13, FastAPI (async), SQLAlchemy 2.1 async, SQLite (WAL) / MySQL-ready |
-| Auth | PyJWT (HS256/384/512, server-side rotation/revocation), Argon2id password hashing |
-| AI | OpenAI-compatible and Anthropic clients, rule-based offline fallback |
-| Backend tooling | uv (lockfile), Ruff, mypy (strict), deptry, vulture, pytest with ≥90% branch coverage |
-| Frontend | React 19, TypeScript 7.0.2, Vite 8, Chakra UI v3 (warm editorial theme), React Router 8 |
-| Frontend tooling | Node.js 26 LTS, Biome 2.6.10, knip, Vitest + Testing Library, Playwright + axe-core |
+## Quickstart
 
-## Getting started
+PragatiShala targets Python 3.13 via [uv](https://docs.astral.sh/uv/) and Node.js 26 LTS (enforced by `engines` in `frontend/package.json`).
 
-Prerequisites are Python 3.13 via [uv](https://docs.astral.sh/uv/) and Node.js 26 LTS (enforced by `engines` in `frontend/package.json`).
-
-### 1. Backend
+### 1. Start the backend
 
 ```bash
 cd backend
-uv sync --all-groups                   # creates .venv from uv.lock
-cp .env.example .env                   # then set PRAGATISHALA_JWT_SECRET_KEY
-uv run uvicorn app.main:app --reload   # http://127.0.0.1:8000
-```
-
-The `/healthz` endpoint returns only `{"status":"ok"}` by default, while `/api/docs` and `/api/openapi.json` return 404 unless `PRAGATISHALA_DEBUG=true` is set for local inspection.
-
-Generate a development signing secret:
-
-```bash
+uv sync --all-groups
+cp .env.example .env
 uv run python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Startup validation rejects known placeholder substrings and degenerate low-entropy keys. That check catches accidental `.env.example` copies rather than measuring cryptographic strength, so always generate keys with `secrets.token_urlsafe`. Production deployments also need the reverse-proxy configuration described in [docs/deployment.md](docs/deployment.md).
+Paste the generated key into `PRAGATISHALA_JWT_SECRET_KEY` inside `backend/.env`. Startup validation rejects `.env.example` placeholders and low-entropy strings. Then launch FastAPI:
 
-### 2. Frontend
+```bash
+uv run uvicorn app.main:app --reload   # http://127.0.0.1:8000
+```
+
+By default `/healthz` returns only `{"status":"ok"}`, and `/api/docs` returns `404` unless `PRAGATISHALA_DEBUG=true` is enabled locally.
+
+### 2. Start the frontend
 
 ```bash
 cd frontend
@@ -65,32 +55,40 @@ npm ci
 npm run dev                            # http://127.0.0.1:5173
 ```
 
-The Vite dev server proxies `/api/*` requests to `http://127.0.0.1:8000`, so no CORS adjustments are required locally. For production builds hosted on a separate origin, set `VITE_API_BASE_URL` (see `frontend/.env.example`).
+The Vite dev server proxies `/api/*` requests to `http://127.0.0.1:8000`. For separate-origin builds, configure `VITE_API_BASE_URL` (see `frontend/.env.example`) and the reverse-proxy posture in [docs/deployment.md](docs/deployment.md).
 
-### 3. AI providers (optional)
+## Configuration
 
-Without API keys, every feature runs offline through the rule-based engine. To enable LLM output, set one provider key in `backend/.env`:
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `PRAGATISHALA_JWT_SECRET_KEY` | Signing key for HS-family JWTs (`secrets.token_urlsafe(48)`) | Required |
+| `PRAGATISHALA_DATABASE_URL` | SQLAlchemy async URL (`sqlite+aiosqlite` or `mysql+aiomysql`) | Local SQLite (WAL) |
+| `PRAGATISHALA_AI_PROVIDER` | LLM backend (`openai`, `anthropic`, or unset for offline rules) | Offline fallback |
+| `PRAGATISHALA_OPENAI_API_KEY` | Key for OpenAI or an OpenAI-compatible `base_url` | Unset |
+| `PRAGATISHALA_ANTHROPIC_API_KEY` | Key for the Anthropic Messages API | Unset |
+| `PRAGATISHALA_CORS_ORIGINS` | Allowed frontend origins for browser builds | Dev origins |
+| `PRAGATISHALA_DEBUG` | Exposes `/api/docs`, `/api/openapi.json`, and detailed `/healthz` | `false` |
 
-```env
-PRAGATISHALA_OPENAI_API_KEY=...      # any OpenAI-compatible endpoint
-# or
-PRAGATISHALA_ANTHROPIC_API_KEY=...
-```
+Rate-limit defaults, token lifetimes, and hourly market-refresh caps live in `backend/.env.example`.
 
-Keys are read strictly from environment variables and are never hardcoded or committed.
+## Accessibility
 
-## Quality gates
+Every interactive route stays keyboard-operable and screen-reader friendly. Inputs bind Chakra UI `Field` labels, status updates announce through persistent `aria-live="polite"` regions, errors use `role="alert"` banners with `aria-invalid`, `RouteFocusManager` moves focus to `#main-content` across SPA transitions without displacing the initial skip link, and Playwright `@axe-core/playwright` checks verify WCAG 2.1 AA compliance on desktop and mobile viewports.
 
-Backend gates from `backend/`:
+## Checks
+
+Run backend checks from `backend/`:
 
 ```bash
 uv run ruff check app tests && uv run ruff format --check app tests
 uv run mypy
 uv run deptry . && uv run vulture app --min-confidence 80
-uv run pytest
+PRAGATISHALA_JWT_SECRET_KEY=ci-secret-0123456789abcdef-ci-secret uv run pytest
 ```
 
-Frontend gates from `frontend/`:
+The test suite includes Hypothesis property checks (`backend/tests/test_properties.py`) covering JWT round-trips, readiness bounds, sentence-scope isolation, fenced-JSON parsing, and role-normalization idempotence. On Linux or WSL, optional mutation testing runs with `mutmut` 3.x (`uv add --group mutation "mutmut>=3.7.0" && uv run --group mutation mutmut run`).
+
+Run frontend checks from `frontend/`:
 
 ```bash
 npm run lint
@@ -101,65 +99,48 @@ npm run build
 npm run test:e2e
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs these backend, frontend, and Playwright E2E jobs on pushes to `main` and on pull requests. Dependabot checks `github-actions`, `uv`, and `npm` dependencies weekly.
-
-### Property and mutation testing
-
-Alongside unit and API integration tests, `backend/tests/test_properties.py` runs Hypothesis property checks covering JWT round-trips, readiness-score bounds, rule-engine determinism, sentence-scope isolation, tolerant fenced-JSON parsing, and role-normalization idempotence.
-
-Mutation testing with `mutmut` 3.x requires process forking (Linux or WSL) and is tracked as follow-up CI work in [docs/roadmap.md](docs/roadmap.md). On Linux or WSL it can be run locally:
-
-```bash
-cd backend
-uv add --group mutation "mutmut>=3.7.0"
-uv run --group mutation mutmut run
-uv run --group mutation mutmut browse
-```
-
-## Project layout
+## Repository layout
 
 ```text
 backend/
   app/
-    ai/          # LLM provider clients, rule-based engine, curated skills_data
-    routers/     # auth, users, assessments, learning_paths, resumes, market, events, health
-    main.py      # FastAPI app factory, security headers, CORS, rate limiter, lifespan
-    config.py    # PRAGATISHALA_* environment settings and validators
+    ai/          # OpenAI-compatible and Anthropic clients, deterministic engine, curated taxonomy
+    routers/     # HTTP endpoints for auth, users, assessments, learning paths, resumes, market, events, health
+    main.py      # FastAPI factory, SecurityHeadersMiddleware, CORS, RateLimitMiddleware, lifespan
+    config.py    # PRAGATISHALA_* settings and startup secret validators
     database.py  # async SQLAlchemy engine, SQLite PRAGMAs, startup schema upgrades
-    deps.py      # Annotated dependency aliases (CurrentUser, CurrentUserStateless, SessionDep)
-    models.py    # ORM models (User, RefreshToken, Assessment, LearningPath, Resume, MarketReport)
+    deps.py      # Annotated dependency aliases
+    models.py    # ORM tables (User, RefreshToken, Assessment, LearningPath, Resume, MarketReport)
     ratelimit.py # in-process ASGI sliding-window rate limiter
-    schemas.py   # Pydantic request/response contracts
-    security.py  # Argon2id hashing and JWT encoding/validation
-    services.py  # domain logic, ownership checks, token rotation/revocation, events
-    events.py    # bounded per-user SSE event bus
-  tests/         # pytest unit, API integration, and Hypothesis property tests
+    schemas.py   # Pydantic request and response contracts
+    security.py  # Argon2id hashing (worker-thread offloaded) and JWT encoding/decoding
+    services.py  # domain logic, ownership checks, token rotation/revocation, event dispatch
+    events.py    # bounded per-user SSE bus
+  tests/         # unit, API integration, and Hypothesis property tests
 frontend/
   src/
-    api/         # typed fetch client with refresh retry and schema types
-    auth/        # AuthContext session bootstrap, login, register, logout
+    api/         # typed fetch client with single-retry refresh and SSE subscriber
+    auth/        # AuthContext bootstrap, login, registration, profile update, logout
     components/  # pages, Navbar, ActivityStatus, EngineBadge, Footer, RouteTitle
-    utils/       # date/key formatting, validation patterns, and safe redirect helpers
+    utils/       # date/key helpers, shared validation patterns, safe redirect check
     theme.ts     # warm editorial Chakra UI v3 system tokens
-  e2e/           # Playwright E2E and @axe-core/playwright WCAG 2.1 AA tests
-docs/            # PRD, design, architecture, ADRs, style guide, limitations, roadmap, screenshots
+  e2e/           # Playwright + @axe-core/playwright WCAG 2.1 AA tests
+docs/            # architecture, design, PRD, ADRs, deployment, style guide, limitations, roadmap, screenshots
 ```
 
 ## Documentation
 
-- [Design overview (HLD and LLD)](docs/design.md)
+- [Architecture](docs/architecture.md) and [System design](docs/design.md)
 - [Product requirements](docs/PRD.md)
-- [Architecture reference](docs/architecture.md)
 - [Architecture decision records](docs/adr/)
 - [Deployment guide](docs/deployment.md)
 - [Style guide](docs/STYLE_GUIDE.md)
-- [Limitations](docs/limitations.md) and [roadmap](docs/roadmap.md)
-- [Changelog](CHANGELOG.md)
-- [Screenshots](docs/screenshots/) (`01-home.png` through `09-profile.png`, captured from a live local run)
+- [Limitations](docs/limitations.md) and [Roadmap](docs/roadmap.md)
+- [Changelog](CHANGELOG.md) and [Screenshots](docs/screenshots/)
 
 ## Contributing
 
-Issues and pull requests are welcome. Run the backend and frontend quality gates locally before pushing. Accessibility regressions are release blockers.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and the repository style conventions before opening a pull request. Accessibility regressions fail CI.
 
 ## License
 
