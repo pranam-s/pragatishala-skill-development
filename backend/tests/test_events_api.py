@@ -20,6 +20,7 @@ from app.routers.events import _EventStream, stream_events
 from app.security import create_access_token
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
+from starlette.requests import Request
 
 from tests.conftest import login_headers
 
@@ -118,6 +119,19 @@ async def test_stream_sanitizes_crlf_and_enforces_per_user_cap(
     assert user_id not in bus._subscribers
 
 
+def _fake_request(cookies: dict[str, str] | None = None) -> Request:
+    cookie_header = "; ".join(f"{k}={v}" for k, v in (cookies or {}).items())
+    headers = [(b"cookie", cookie_header.encode("latin-1"))] if cookie_header else []
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/events",
+            "headers": headers,
+        }
+    )
+
+
 async def test_stateless_sse_auth_closes_db_session_before_streaming(
     bus_client: tuple[httpx.AsyncClient, EventBus], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -143,22 +157,29 @@ async def test_stateless_sse_auth_closes_db_session_before_streaming(
         "app.deps.get_session_factory",
         lambda: lambda: _TrackingSession(factory()),
     )
-    user = await get_current_user_stateless(token)
+    user = await get_current_user_stateless(_fake_request(), token)
     assert user.email == "user1@example.com"
     assert closed_flags == [True]  # session closed before endpoint returns StreamingResponse
+
+    # Cookie auth also closes DB session before streaming.
+    closed_flags.clear()
+    cookie_name = get_settings().access_cookie_name
+    cookie_user = await get_current_user_stateless(_fake_request({cookie_name: token}), None)
+    assert cookie_user.email == "user1@example.com"
+    assert closed_flags == [True]
 
     # Missing user: session still closes before 401 is raised.
     closed_flags.clear()
     missing_token = create_access_token("999999")
     with pytest.raises(HTTPException) as missing_exc:
-        await get_current_user_stateless(missing_token)
+        await get_current_user_stateless(_fake_request(), missing_token)
     assert missing_exc.value.status_code == 401
     assert closed_flags == [True]
 
     # Invalid token: 401 raised without opening a DB session.
     closed_flags.clear()
     with pytest.raises(HTTPException) as bad_exc:
-        await get_current_user_stateless("not.a.jwt")
+        await get_current_user_stateless(_fake_request(), "not.a.jwt")
     assert bad_exc.value.status_code == 401
     assert closed_flags == []
 

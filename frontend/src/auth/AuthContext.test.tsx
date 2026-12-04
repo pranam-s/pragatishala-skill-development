@@ -3,7 +3,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api, clearTokens } from "../api/client";
+import { ApiError, api, clearSession } from "../api/client";
 import { AuthProvider, useAuth } from "../auth/AuthContext";
 import ProtectedRoute from "../components/ProtectedRoute";
 import { mockTokens, mockUser } from "../test/helpers";
@@ -15,12 +15,17 @@ afterEach(() => {
 });
 
 function LogoutProbe() {
-  const { user, logout, login, register } = useAuth();
+  const { user, logout, login, register, refreshUser } = useAuth();
   return (
     <div>
-      <span>{user ? `user:${user.email}` : "anonymous"}</span>
+      <span>
+        {user ? `user:${user.email}:verified=${String(user.email_verified)}` : "anonymous"}
+      </span>
       <button type="button" onClick={() => void logout()}>
         Log out
+      </button>
+      <button type="button" onClick={() => void refreshUser()}>
+        Refresh user
       </button>
       <button
         type="button"
@@ -56,7 +61,8 @@ function Orphan() {
 }
 
 describe("AuthContext", () => {
-  it("starts anonymous when no tokens are stored", async () => {
+  it("starts anonymous when api.me() returns 401", async () => {
+    const meSpy = vi.spyOn(api, "me").mockRejectedValue(new ApiError(401, "unauthorized"));
     render(
       <AuthProvider>
         <LogoutProbe />
@@ -66,11 +72,11 @@ describe("AuthContext", () => {
     await waitFor(() => {
       expect(screen.getByText("anonymous")).toBeInTheDocument();
     });
+    expect(meSpy).toHaveBeenCalledTimes(1);
+    expect(localStorage.length).toBe(0);
   });
 
-  it("restores the session from a stored token on mount", async () => {
-    localStorage.setItem("pragatishala.access_token", "stored");
-    localStorage.setItem("pragatishala.refresh_token", "stored-refresh");
+  it("restores the session from server cookies via api.me() on mount", async () => {
     const meSpy = vi.spyOn(api, "me").mockResolvedValue(mockUser);
 
     render(
@@ -80,15 +86,33 @@ describe("AuthContext", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(`user:${mockUser.email}`)).toBeInTheDocument();
+      expect(screen.getByText(`user:${mockUser.email}:verified=false`)).toBeInTheDocument();
     });
     expect(meSpy).toHaveBeenCalled();
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("refreshes the current user state via refreshUser()", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "me")
+      .mockResolvedValueOnce(mockUser)
+      .mockResolvedValueOnce({ ...mockUser, email_verified: true });
+
+    render(
+      <AuthProvider>
+        <LogoutProbe />
+      </AuthProvider>,
+    );
+    await screen.findByText(`user:${mockUser.email}:verified=false`);
+
+    await user.click(screen.getByRole("button", { name: /refresh user/i }));
+    await waitFor(() => {
+      expect(screen.getByText(`user:${mockUser.email}:verified=true`)).toBeInTheDocument();
+    });
   });
 
   it("revokes via api.logout and clears the session on logout", async () => {
     const user = userEvent.setup();
-    localStorage.setItem("pragatishala.access_token", "stored");
-    localStorage.setItem("pragatishala.refresh_token", "stored-refresh");
     vi.spyOn(api, "me").mockResolvedValue(mockUser);
     const logoutSpy = vi.spyOn(api, "logout").mockResolvedValue(undefined);
 
@@ -97,37 +121,17 @@ describe("AuthContext", () => {
         <LogoutProbe />
       </AuthProvider>,
     );
-    await screen.findByText(`user:${mockUser.email}`);
+    await screen.findByText(`user:${mockUser.email}:verified=false`);
 
     await user.click(screen.getByRole("button", { name: /log out/i }));
 
     expect(await screen.findByText("anonymous")).toBeInTheDocument();
-    expect(logoutSpy).toHaveBeenCalledWith("stored-refresh");
-    expect(localStorage.getItem("pragatishala.access_token")).toBeNull();
-    expect(localStorage.getItem("pragatishala.refresh_token")).toBeNull();
-  });
-
-  it("drops stored tokens on 401/403 auth failure", async () => {
-    localStorage.setItem("pragatishala.access_token", "bad");
-    localStorage.setItem("pragatishala.refresh_token", "bad");
-    vi.spyOn(api, "me").mockRejectedValue(new ApiError(403, "forbidden"));
-
-    render(
-      <AuthProvider>
-        <LogoutProbe />
-      </AuthProvider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("anonymous")).toBeInTheDocument();
-    });
-    expect(localStorage.getItem("pragatishala.access_token")).toBeNull();
+    expect(logoutSpy).toHaveBeenCalledWith();
+    expect(localStorage.length).toBe(0);
   });
 
   it("clears local session state even when api.logout rejects", async () => {
     const user = userEvent.setup();
-    localStorage.setItem("pragatishala.access_token", "stored");
-    localStorage.setItem("pragatishala.refresh_token", "stored-refresh");
     vi.spyOn(api, "me").mockResolvedValue(mockUser);
     vi.spyOn(api, "logout").mockRejectedValue(new Error("network error"));
 
@@ -136,33 +140,14 @@ describe("AuthContext", () => {
         <LogoutProbe />
       </AuthProvider>,
     );
-    await screen.findByText(`user:${mockUser.email}`);
+    await screen.findByText(`user:${mockUser.email}:verified=false`);
 
     await user.click(screen.getByRole("button", { name: /log out/i }));
 
     expect(await screen.findByText("anonymous")).toBeInTheDocument();
-    expect(localStorage.getItem("pragatishala.access_token")).toBeNull();
   });
 
-  it("preserves stored tokens on transient network or 5xx errors", async () => {
-    localStorage.setItem("pragatishala.access_token", "still-valid");
-    localStorage.setItem("pragatishala.refresh_token", "still-valid-refresh");
-    vi.spyOn(api, "me").mockRejectedValue(new ApiError(503, "temporarily unavailable"));
-
-    render(
-      <AuthProvider>
-        <LogoutProbe />
-      </AuthProvider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("anonymous")).toBeInTheDocument();
-    });
-    expect(localStorage.getItem("pragatishala.access_token")).toBe("still-valid");
-    expect(localStorage.getItem("pragatishala.refresh_token")).toBe("still-valid-refresh");
-  });
-
-  it("rolls back tokens if api.me() fails inside login or register", async () => {
+  it("remains anonymous if api.me() fails inside login or register", async () => {
     const user = userEvent.setup();
     vi.spyOn(api, "login").mockResolvedValue(mockTokens);
     vi.spyOn(api, "register").mockResolvedValue(mockUser);
@@ -177,12 +162,12 @@ describe("AuthContext", () => {
 
     await user.click(screen.getByRole("button", { name: /trigger login/i }));
     await waitFor(() => {
-      expect(localStorage.getItem("pragatishala.access_token")).toBeNull();
+      expect(screen.getByText("anonymous")).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole("button", { name: /trigger register/i }));
     await waitFor(() => {
-      expect(localStorage.getItem("pragatishala.access_token")).toBeNull();
+      expect(screen.getByText("anonymous")).toBeInTheDocument();
     });
   });
 });
@@ -204,6 +189,7 @@ describe("ProtectedRoute", () => {
   }
 
   it("redirects anonymous visitors to /login with state.from", async () => {
+    vi.spyOn(api, "me").mockRejectedValue(new ApiError(401, "unauthorized"));
     renderAtRoute(
       "/resumes",
       <ProtectedRoute>
@@ -215,9 +201,7 @@ describe("ProtectedRoute", () => {
     expect(screen.queryByText("secret")).not.toBeInTheDocument();
   });
 
-  it("renders children for signed-in users and redirects immediately when clearTokens runs mid-session", async () => {
-    localStorage.setItem("pragatishala.access_token", "a");
-    localStorage.setItem("pragatishala.refresh_token", "r");
+  it("renders children for signed-in users and redirects immediately when clearSession runs mid-session", async () => {
     vi.spyOn(api, "me").mockResolvedValue(mockUser);
 
     renderAtRoute(
@@ -230,7 +214,7 @@ describe("ProtectedRoute", () => {
     expect(await screen.findByText("resumes content")).toBeInTheDocument();
 
     act(() => {
-      clearTokens();
+      clearSession();
     });
     expect(await screen.findByText("login page from:/resumes")).toBeInTheDocument();
   });

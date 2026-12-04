@@ -17,6 +17,7 @@ from app.ai.engine import SkillEngine
 from app.config import Settings, get_settings
 from app.database import dispose_engine, init_db
 from app.deps import get_event_bus
+from app.email import InMemoryEmailSender
 from app.events import EventBus
 from app.main import app
 from argon2 import PasswordHasher
@@ -45,6 +46,8 @@ async def _isolated_environment(
     monkeypatch.setattr(security_module, "_hasher", _FAST_HASHER)
     has_prev_engine = hasattr(app.state, "skill_engine")
     prev_engine = getattr(app.state, "skill_engine", None)
+    has_prev_email_sender = hasattr(app.state, "email_sender")
+    prev_email_sender = getattr(app.state, "email_sender", None)
     get_settings.cache_clear()
     app.state.rate_limiter.reset()
     app.state.refresh_limiter.reset()
@@ -57,6 +60,10 @@ async def _isolated_environment(
             app.state.skill_engine = prev_engine
         elif hasattr(app.state, "skill_engine"):
             delattr(app.state, "skill_engine")
+        if has_prev_email_sender:
+            app.state.email_sender = prev_email_sender
+        elif hasattr(app.state, "email_sender"):
+            delattr(app.state, "email_sender")
         await dispose_engine()
         get_settings.cache_clear()
 
@@ -68,9 +75,19 @@ async def initialized_db() -> None:
 
 
 @pytest.fixture
-async def client(initialized_db: None) -> AsyncIterator[httpx.AsyncClient]:
+def email_sender() -> InMemoryEmailSender:
+    """In-memory email outbox attached to the test app."""
+    sender = InMemoryEmailSender()
+    app.state.email_sender = sender
+    return sender
+
+
+@pytest.fixture
+async def client(
+    initialized_db: None, email_sender: InMemoryEmailSender
+) -> AsyncIterator[httpx.AsyncClient]:
     """HTTP client bound to the app with an initialized (offline) database."""
-    del initialized_db
+    del initialized_db, email_sender
     app.state.skill_engine = SkillEngine(None)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
@@ -78,9 +95,11 @@ async def client(initialized_db: None) -> AsyncIterator[httpx.AsyncClient]:
 
 
 @pytest.fixture
-async def bus_client(initialized_db: None) -> AsyncIterator[tuple[httpx.AsyncClient, EventBus]]:
+async def bus_client(
+    initialized_db: None, email_sender: InMemoryEmailSender
+) -> AsyncIterator[tuple[httpx.AsyncClient, EventBus]]:
     """Client whose event bus is a per-test instance (event-loop safe)."""
-    del initialized_db
+    del initialized_db, email_sender
     bus = EventBus()
     app.dependency_overrides[get_event_bus] = lambda: bus
     try:
@@ -113,4 +132,5 @@ async def login_headers(
     await register_user(client, email=email, password=password, **register_extra)
     login = await client.post("/api/v1/auth/login", data={"username": email, "password": password})
     token: str = login.json()["access_token"]
+    client.cookies.clear()
     return {"Authorization": f"Bearer {token}"}

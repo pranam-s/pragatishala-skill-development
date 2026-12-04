@@ -48,8 +48,9 @@ Full-page screenshots from a local run (`1440x900` viewport) live in [screenshot
 | `main.py` | App factory, `SecurityHeadersMiddleware`, CORS, `RateLimitMiddleware`, lifespan |
 | `routers/` | HTTP routes for auth, users, assessments, learning paths, resumes, market, events, health |
 | `services.py` | Domain logic, ownership checks, token rotation/revocation, event publishing |
-| `models.py` and `schemas.py` | SQLAlchemy ORM tables (`User`, `RefreshToken`, `Assessment`, `LearningPath`, `Resume`, `MarketReport`) and Pydantic schemas |
-| `deps.py` | `Annotated` dependencies (`SessionDep`, `CurrentUser`, `CurrentUserStateless`, `EngineDep`, `BusDep`) |
+| `models.py` and `schemas.py` | SQLAlchemy ORM tables (`User`, `RefreshToken`, `AccountActionToken`, `Assessment`, `LearningPath`, `Resume`, `MarketReport`) and Pydantic schemas |
+| `deps.py` | `Annotated` dependencies (`SessionDep`, `CurrentUser`, `OptionalCurrentUser`, `CurrentUserStateless`, `EngineDep`, `BusDep`, `EmailSenderDep`) and cookie/CSRF extractors |
+| `email.py` | `EmailSender` abstraction (`console`, `noop`, `smtp`) for verification and password-reset delivery |
 | `security.py` | Argon2id password hashing and HS-family JWT encoding/decoding |
 | `ratelimit.py` | Pure-ASGI sliding-window rate limiter on auth and generation routes |
 | `database.py` | Async engine setup, SQLite WAL/FK PRAGMAs, and `SCHEMA_UPGRADES` runner |
@@ -62,7 +63,7 @@ Full-page screenshots from a local run (`1440x900` viewport) live in [screenshot
 | --- | --- |
 | `api/client.ts` and `api/types.ts` | Typed fetch wrapper, single-retry refresh on 401, SSE client, and API contracts |
 | `auth/AuthContext.tsx` | Session bootstrap (`/auth/me`), login, registration, profile update, and logout |
-| `components/` | Route pages (`LoginPage`, `RegistrationPage`, `SkillAssessment`, `LearningPath`, `ResumesPage`, `MarketInsightsPage`, `ProfilePage`), `Navbar`, `ActivityStatus`, `EngineBadge`, `ProtectedRoute`, `RouteTitle`, `Footer` |
+| `components/` | Route pages (`LoginPage`, `RegistrationPage`, `ForgotPasswordPage`, `ResetPasswordPage`, `VerifyEmailPage`, `SkillAssessment`, `LearningPath`, `ResumesPage`, `MarketInsightsPage`, `ProfilePage`), `Navbar`, `ActivityStatus`, `EngineBadge`, `ProtectedRoute`, `RouteTitle`, `Footer` |
 | `theme.ts` | Warm editorial Chakra UI v3 system (`Fraunces`, `Plus Jakarta Sans`, `JetBrains Mono`) |
 | `utils/` | Date formatting, stable list keys, input validation, and safe post-login redirect helpers |
 
@@ -73,7 +74,7 @@ Every page enforces accessible semantics: programmatic Chakra `Field` labels, `r
 | ADR | Summary |
 | --- | --- |
 | [0001](adr/0001-backend-stack.md) | Python 3.13, FastAPI, SQLAlchemy 2.1 async, managed with uv |
-| [0002](adr/0002-authentication.md) | Argon2id, rotating JWT pairs with reuse detection, `/auth/logout` |
+| [0002](adr/0002-authentication.md) | `HttpOnly` cookies, double-submit CSRF, Argon2id, rotating JWT pairs, and account recovery |
 | [0003](adr/0003-database-migrations.md) | `create_all` for MVP, Alembic before destructive changes or production |
 | [0004](adr/0004-realtime.md) | In-process `EventBus` and SSE streams, Redis pub/sub later |
 | [0005](adr/0005-ai-fallback.md) | Provider-agnostic LLM JSON contract with deterministic offline fallback |

@@ -34,6 +34,19 @@ def test_defaults() -> None:
     assert settings.market_cache_minutes == 24 * 60
     assert settings.sse_keepalive_seconds == 15.0
     assert settings.debug is False
+    assert settings.cookie_secure is False
+    assert settings.cookie_samesite == "lax"
+    assert settings.cookie_domain is None
+    assert settings.access_cookie_name == "pragatishala_access"
+    assert settings.refresh_cookie_name == "pragatishala_refresh"
+    assert settings.csrf_cookie_name == "pragatishala_csrf"
+    assert settings.csrf_header_name == "X-CSRF-Token"
+    assert settings.email_provider == "console"
+    assert settings.smtp_port == 587
+    assert settings.smtp_use_tls is True
+    assert settings.require_email_verification is False
+    assert settings.verification_token_expire_minutes == 24 * 60
+    assert settings.reset_token_expire_minutes == 60
 
 
 def test_missing_secret_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,11 +138,19 @@ def test_cors_origins_split_from_string() -> None:
         ("access_token_expire_minutes", 0),
         ("access_token_expire_minutes", -5),
         ("refresh_token_expire_minutes", 0),
+        ("verification_token_expire_minutes", 0),
+        ("reset_token_expire_minutes", -1),
     ],
 )
 def test_token_ttl_must_be_positive(field: str, value: int) -> None:
     with pytest.raises(ValidationError, match="token expiry must be positive"):
         Settings(**VALID, **{field: value})
+
+
+@pytest.mark.parametrize("port", [0, -1, 65536])
+def test_smtp_port_must_be_valid_tcp_port(port: int) -> None:
+    with pytest.raises(ValidationError, match="smtp_port must be between 1 and 65535"):
+        Settings(**VALID, smtp_port=port)
 
 
 def test_market_cache_must_be_non_negative() -> None:
@@ -162,3 +183,12 @@ def test_get_settings_caches(monkeypatch: pytest.MonkeyPatch) -> None:
     first = get_settings()
     assert get_settings() is first
     get_settings.cache_clear()
+
+
+def test_cookie_samesite_none_requires_secure() -> None:
+    with pytest.raises(ValidationError, match="cookie_secure must be True"):
+        Settings(**VALID, cookie_samesite="none", cookie_secure=False)
+
+    settings = Settings(**VALID, cookie_samesite="none", cookie_secure=True)
+    assert settings.cookie_samesite == "none"
+    assert settings.cookie_secure is True

@@ -1,7 +1,20 @@
-import { Box, Button, Field, Heading, Input, NativeSelect, Stack, Text } from "@chakra-ui/react";
+import {
+  Badge,
+  Box,
+  Button,
+  Field,
+  Flex,
+  Heading,
+  Input,
+  Link,
+  NativeSelect,
+  Stack,
+  Text,
+} from "@chakra-ui/react";
 import type { FormEvent } from "react";
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link as RouterLink, useNavigate } from "react-router";
+import { api } from "../api/client";
 import { EXPERIENCE_LEVELS } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { formatDateLabel } from "../utils/format";
@@ -25,6 +38,7 @@ export default function ProfilePage() {
   const [savedMessage, setSavedMessage] = useState("");
   const [errorState, setErrorState] = useState<AlertState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [resendingVerification, setResendingVerification] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
@@ -51,6 +65,22 @@ export default function ProfilePage() {
       setErrorState((prev) => ({ message, nonce: (prev?.nonce ?? 0) + 1 }));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleResendVerification() {
+    if (resendingVerification) return;
+    setErrorState(null);
+    setSavedMessage("");
+    setResendingVerification(true);
+    try {
+      const response = await api.requestEmailVerification();
+      setSavedMessage(response.message);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "Unable to send verification email.";
+      setErrorState((prev) => ({ message, nonce: (prev?.nonce ?? 0) + 1 }));
+    } finally {
+      setResendingVerification(false);
     }
   }
 
@@ -119,7 +149,22 @@ export default function ProfilePage() {
           <form onSubmit={handleSubmit} noValidate>
             <Stack gap={4}>
               <Field.Root id="profile-email">
-                <Field.Label>Email address</Field.Label>
+                <Flex align="center" justify="space-between" gap={2} wrap="wrap">
+                  <Field.Label>Email address</Field.Label>
+                  <Badge
+                    bg={user.email_verified ? "forest.subtle" : "brand.subtle"}
+                    color={user.email_verified ? "forest.fg" : "brand.fg"}
+                    borderWidth="1px"
+                    borderColor={user.email_verified ? "forest.emphasized" : "brand.emphasized"}
+                    px={2.5}
+                    py={0.5}
+                    borderRadius="full"
+                    fontSize="xs"
+                    fontWeight="semibold"
+                  >
+                    {user.email_verified ? "Verified" : "Not verified"}
+                  </Badge>
+                </Flex>
                 <Input
                   type="email"
                   value={user.email}
@@ -129,6 +174,33 @@ export default function ProfilePage() {
                 />
                 <Field.HelperText color="fg.muted">Your email cannot be changed.</Field.HelperText>
               </Field.Root>
+
+              {!user.email_verified ? (
+                <Flex align="center" gap={3} wrap="wrap">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    borderColor="#6B7280"
+                    color="fg"
+                    loading={resendingVerification}
+                    loadingText="Sending…"
+                    disabled={busy || loggingOut}
+                    onClick={handleResendVerification}
+                  >
+                    Resend verification email
+                  </Button>
+                  <Link
+                    asChild
+                    fontSize="sm"
+                    color="brand.fg"
+                    fontWeight="semibold"
+                    textDecoration="underline"
+                  >
+                    <RouterLink to="/verify-email">Enter verification token</RouterLink>
+                  </Link>
+                </Flex>
+              ) : null}
 
               <Field.Root id="profile-name">
                 <Field.Label>Full name</Field.Label>

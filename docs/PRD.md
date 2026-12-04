@@ -26,7 +26,7 @@ Asha is a 21-year-old final-year undergraduate who knows Python and SQL from cou
 | Area | Requirement |
 | --- | --- |
 | Registration | Create account with email, 8+ char password, optional name, target role, and experience level |
-| Authentication | OAuth2 password login issuing JWT access (30m TTL) and rotating single-use refresh tokens (7d TTL), plus `/auth/logout` revocation |
+| Authentication | OAuth2 password login issuing JWT access (30m TTL) and rotating single-use refresh tokens (7d TTL) via `HttpOnly` cookies with double-submit CSRF (plus Bearer support), `/auth/logout` revocation, email verification, and password reset |
 | Profile | Read and update user profile name, target role, and experience level |
 | Skill assessment | Analyse a 20–8,000 char narrative against a role profile, emitting skill levels, evidence counts, strengths, gaps, recommended roles, and a 0–100 readiness score |
 | Learning paths | Derive an ordered sequence of up to 8 study modules with hours, milestones, and resources from a saved assessment |
@@ -50,4 +50,4 @@ PragatiShala supports OpenAI-compatible endpoints and the Anthropic Messages API
 
 ## Out of scope
 
-Payments, subscriptions, an administrative console, email verification, and native mobile applications remain out of scope.
+Payments, subscriptions, an administrative console, OAuth social login, and native mobile applications remain out of scope.

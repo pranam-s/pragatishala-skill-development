@@ -5,6 +5,7 @@ import { Navigate, Route, Link as RouterLink, Routes, useLocation } from "react-
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import ActivityStatus from "./components/ActivityStatus";
 import Footer from "./components/Footer";
+import ForgotPasswordPage from "./components/ForgotPasswordPage";
 import LearningPath from "./components/LearningPath";
 import LoginPage from "./components/LoginPage";
 import MarketInsightsPage from "./components/MarketInsightsPage";
@@ -12,9 +13,11 @@ import Navbar from "./components/Navbar";
 import ProfilePage from "./components/ProfilePage";
 import ProtectedRoute, { SessionCheckSpinner } from "./components/ProtectedRoute";
 import RegistrationPage from "./components/RegistrationPage";
+import ResetPasswordPage from "./components/ResetPasswordPage";
 import ResumesPage from "./components/ResumesPage";
 import RouteTitle from "./components/RouteTitle";
 import SkillAssessment from "./components/SkillAssessment";
+import VerifyEmailPage from "./components/VerifyEmailPage";
 import { resolveSafeRedirect } from "./utils/navigation";
 
 /** Public landing page for signed-out visitors. */
@@ -182,6 +185,9 @@ function AppRoutes() {
           </GuestOnlyRoute>
         }
       />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route
         path="/assessment"
         element={

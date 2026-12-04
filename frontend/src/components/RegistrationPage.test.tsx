@@ -47,7 +47,7 @@ describe("RegistrationPage", () => {
     expect(registerSpy).not.toHaveBeenCalled();
   });
 
-  it("registers the account, signs the user in, and stores tokens", async () => {
+  it("registers the account and signs the user in without writing localStorage", async () => {
     const user = userEvent.setup();
     const registerSpy = vi.spyOn(api, "register").mockResolvedValue(mockUser);
     const loginSpy = vi.spyOn(api, "login").mockResolvedValue(mockTokens);
@@ -72,7 +72,7 @@ describe("RegistrationPage", () => {
     await waitFor(() => {
       expect(meSpy).toHaveBeenCalled();
     });
-    expect(localStorage.getItem("pragatishala.access_token")).toBe("access-token");
+    expect(localStorage.length).toBe(0);
   });
 
   it("rejects short passwords client-side without touching the API", async () => {

@@ -4,13 +4,13 @@ Known architectural constraints, security boundaries, and heuristic limits in Pr
 
 1. Access tokens stay valid until expiry. Refresh tokens persist in `refresh_tokens`, rotate single-use with reuse revocation, and revoke on `/auth/logout`, whereas issued access tokens (30-minute default TTL) validate statelessly until `exp`.
 
-2. Tokens live in `localStorage`. Keeping tokens in browser storage avoids cross-origin cookie coordination for now, relying on strict TypeScript, zero third-party scripts, and escaped rendering to limit XSS surface. Moving tokens to `HttpOnly` cookies with CSRF checks sits on [roadmap.md](roadmap.md).
+2. Browser sessions rely on cookies and explicit CORS origins. The SPA stores access and refresh JWTs in `HttpOnly` cookies paired with a readable double-submit CSRF cookie (`pragatishala_csrf`), so JavaScript cannot read session tokens directly. Cross-origin deployments require HTTPS (`PRAGATISHALA_COOKIE_SECURE=true`), matching `SameSite` policy (`PRAGATISHALA_COOKIE_SAMESITE=none` requires `cookie_secure=True`), and an explicit `PRAGATISHALA_CORS_ORIGINS` allowlist.
 
 3. Rate limiting and SSE state stay in one worker process. `RateLimitMiddleware` ([ADR 0007](adr/0007-rate-limiting.md)) and `EventBus` ([ADR 0004](adr/0004-realtime.md)) hold counters and subscriber queues in memory, so server restarts reset limits and drop buffered SSE events (clients track monotonic `seq` IDs to catch gaps and re-fetch REST state). Multi-worker deployments require Redis backing and reverse-proxy throttling ([deployment.md](deployment.md)).
 
 4. Rate limiting keys on socket peer by default. Without uvicorn `--proxy-headers` and a strict `--forwarded-allow-ips` allowlist matching the proxy, all clients share one proxy IP bucket.
 
-5. Account recovery flows are absent. Email verification, password reset, OAuth login, and automated lockout are not implemented.
+5. OAuth login and automated account lockout remain absent. Email verification and password reset are implemented via single-use SHA-256-hashed tokens and `EmailSender` (`console`, `noop`, or `smtp`), though `PRAGATISHALA_EMAIL_PROVIDER` defaults to `"console"` (which logs sanitized notices without delivering external mail until SMTP is configured) and `PRAGATISHALA_REQUIRE_EMAIL_VERIFICATION` defaults to `false`. Brute-force protection relies on per-IP rate limiting rather than per-account lockout.
 
 6. Rule-based skill scoring relies on lexical heuristics. The offline engine binds proficiency words and years within a sentence or clause, requires proximity between years figures and skill mentions, gates homograph aliases (`go`, `c`, `node`, `swift`, `cv`, `.net`, `lambda`) on nearby skill context, and differentiates lowercase `led` (leadership) from `LED`. It defaults unqualified mentions to `beginner`, treats reported speech like direct claims, and can skip edge phrasings such as `"Go-based services"` or standalone `"I use Go"`. Inspect `engine_used` to tell offline scores from LLM output.
 

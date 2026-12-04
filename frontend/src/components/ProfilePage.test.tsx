@@ -17,8 +17,6 @@ afterEach(() => {
 });
 
 function renderSignedIn(userOverride: User = mockUser) {
-  localStorage.setItem("pragatishala.access_token", "access-token");
-  localStorage.setItem("pragatishala.refresh_token", "refresh-token");
   vi.spyOn(api, "me").mockResolvedValue(userOverride);
   return render(
     <ChakraProvider value={system}>
@@ -52,6 +50,36 @@ describe("ProfilePage", () => {
     expect(screen.getByLabelText(/experience level/i)).toHaveValue(mockUser.experience_level);
     expect(screen.getByRole("button", { name: /save changes/i })).toBeInTheDocument();
     expect(screen.getByText(/member since/i)).toBeInTheDocument();
+    expect(screen.getByText("Not verified")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /resend verification email/i })).toBeInTheDocument();
+  });
+
+  it("shows Verified badge and hides resend controls when email is verified", async () => {
+    renderSignedIn({ ...mockUser, email_verified: true });
+
+    expect(await screen.findByLabelText(/email address/i)).toHaveValue(mockUser.email);
+    expect(screen.getByText("Verified")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /resend verification email/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("resends verification email and handles errors in the alert region", async () => {
+    const user = userEvent.setup();
+    const resendSpy = vi.spyOn(api, "requestEmailVerification").mockResolvedValue({
+      message: "If an unverified account matches that email, a verification link has been sent.",
+    });
+    renderSignedIn();
+
+    await user.click(await screen.findByRole("button", { name: /resend verification email/i }));
+    await waitFor(() => {
+      expect(resendSpy).toHaveBeenCalledWith();
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent(/verification link has been sent/i);
+
+    resendSpy.mockRejectedValueOnce(new Error("Too many requests"));
+    await user.click(screen.getByRole("button", { name: /resend verification email/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/too many requests/i);
   });
 
   it("omits member-since text when created_at is not a valid date", async () => {
@@ -113,6 +141,6 @@ describe("ProfilePage", () => {
     await user.click(screen.getByRole("button", { name: /log out/i }));
 
     expect(await screen.findByText("login page")).toBeInTheDocument();
-    expect(logoutSpy).toHaveBeenCalledWith("refresh-token");
+    expect(logoutSpy).toHaveBeenCalledWith();
   });
 });

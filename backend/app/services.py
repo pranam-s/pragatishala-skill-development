@@ -3,8 +3,8 @@
 import asyncio
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime
-from typing import Any, cast
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal, cast
 
 from sqlalchemy import CursorResult, delete, select, update
 from sqlalchemy.exc import IntegrityError
@@ -13,8 +13,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.engine import RULE_BASED, SkillEngine
 from app.config import get_settings
 from app.deps import get_user_by_email, user_id_from_subject
+from app.email import EmailMessage, EmailSender
 from app.events import EventBus
-from app.models import Assessment, LearningPath, MarketReport, RefreshToken, Resume, User
+from app.models import (
+    AccountActionToken,
+    Assessment,
+    LearningPath,
+    MarketReport,
+    RefreshToken,
+    Resume,
+    User,
+)
 from app.schemas import (
     AssessmentCreate,
     AssessmentResult,
@@ -34,11 +43,15 @@ from app.security import (
     create_access_token,
     create_refresh_token_with_meta,
     decode_token_claims,
+    generate_action_token,
+    hash_action_token,
     hash_password,
     verify_password,
 )
 
 logger = logging.getLogger(__name__)
+
+ActionPurpose = Literal["verify_email", "reset_password"]
 
 
 class AlreadyRegisteredError(Exception):
@@ -47,6 +60,14 @@ class AlreadyRegisteredError(Exception):
 
 class InvalidCredentialsError(Exception):
     """Raised when login credentials do not match."""
+
+
+class EmailNotVerifiedError(Exception):
+    """Raised when login is blocked until the user verifies their email."""
+
+
+class InvalidActionTokenError(Exception):
+    """Raised when a verification or password-reset token is invalid, used, or expired."""
 
 
 class NotFoundError(Exception):
@@ -85,7 +106,7 @@ async def register_user(session: AsyncSession, payload: RegisterRequest) -> User
 
 
 async def authenticate_user(session: AsyncSession, email: str, password: str) -> User:
-    """Verify credentials; raises :class:`InvalidCredentialsError` on failure."""
+    """Verify credentials; raises credential or email-verification errors."""
     if len(password) > 128:
         raise InvalidCredentialsError("incorrect email or password")
     user = await get_user_by_email(session, email)
@@ -95,7 +116,191 @@ async def authenticate_user(session: AsyncSession, email: str, password: str) ->
         raise InvalidCredentialsError("incorrect email or password")
     if not await asyncio.to_thread(verify_password, password, user.hashed_password):
         raise InvalidCredentialsError("incorrect email or password")
+    if get_settings().require_email_verification and not user.email_verified:
+        raise EmailNotVerifiedError("email address is not verified")
     return user
+
+
+async def _create_action_token(
+    session: AsyncSession,
+    user_id: int,
+    purpose: ActionPurpose,
+    ttl_minutes: int,
+) -> str:
+    """Persist a SHA-256 hashed single-use action token and return its plaintext value."""
+    now = datetime.now(UTC)
+    await session.execute(
+        delete(AccountActionToken)
+        .where(
+            AccountActionToken.user_id == user_id,
+            AccountActionToken.purpose == purpose,
+            AccountActionToken.expires_at <= now,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    raw_token = generate_action_token()
+    record = AccountActionToken(
+        user_id=user_id,
+        purpose=purpose,
+        token_hash=hash_action_token(raw_token),
+        expires_at=now + timedelta(minutes=ttl_minutes),
+    )
+    session.add(record)
+    await session.commit()
+    return raw_token
+
+
+async def _consume_action_token(
+    session: AsyncSession,
+    raw_token: str,
+    purpose: ActionPurpose,
+) -> AccountActionToken:
+    """Atomically claim a single-use action token or raise :class:`InvalidActionTokenError`."""
+    token_hash = hash_action_token(raw_token)
+    record = (
+        await session.execute(
+            select(AccountActionToken).where(
+                AccountActionToken.token_hash == token_hash,
+                AccountActionToken.purpose == purpose,
+            )
+        )
+    ).scalar_one_or_none()
+    now = datetime.now(UTC)
+    if record is None or record.used_at is not None or _aware(record.expires_at) <= now:
+        raise InvalidActionTokenError("invalid or expired token")
+
+    result = cast(
+        CursorResult[Any],
+        await session.execute(
+            update(AccountActionToken)
+            .where(
+                AccountActionToken.id == record.id,
+                AccountActionToken.used_at.is_(None),
+                AccountActionToken.expires_at > now,
+            )
+            .values(used_at=now)
+            .execution_options(synchronize_session=False)
+        ),
+    )
+    if result.rowcount != 1:
+        raise InvalidActionTokenError("invalid or expired token")
+    return record
+
+
+async def _revoke_unused_action_tokens(
+    session: AsyncSession,
+    user_id: int,
+    purpose: ActionPurpose,
+    *,
+    now: datetime,
+) -> None:
+    """Mark all remaining unused action tokens for *user_id* and *purpose* as used."""
+    await session.execute(
+        update(AccountActionToken)
+        .where(
+            AccountActionToken.user_id == user_id,
+            AccountActionToken.purpose == purpose,
+            AccountActionToken.used_at.is_(None),
+        )
+        .values(used_at=now)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def request_email_verification(
+    session: AsyncSession,
+    email_sender: EmailSender,
+    *,
+    user: User | None = None,
+    email: str | None = None,
+) -> None:
+    """Issue a verification token and send a link when an unverified account exists."""
+    target = user
+    if target is None and email is not None:
+        target = await get_user_by_email(session, email)
+    if target is None or target.email_verified:
+        return
+
+    settings = get_settings()
+    raw_token = await _create_action_token(
+        session, target.id, "verify_email", settings.verification_token_expire_minutes
+    )
+    verify_url = f"{settings.frontend_base_url.rstrip('/')}/verify-email?token={raw_token}"
+    message = EmailMessage(
+        to_email=target.email,
+        subject="Verify your PragatiShala email address",
+        body_text=(
+            "Welcome to PragatiShala.\n\n"
+            f"Verify your email address by visiting:\n{verify_url}\n\n"
+            f"This link expires in {settings.verification_token_expire_minutes} minutes."
+        ),
+    )
+    try:
+        await email_sender.send(message)
+    except Exception:
+        logger.warning("Failed to dispatch verification email to user_id=%s", target.id)
+
+
+async def verify_email_token(session: AsyncSession, raw_token: str) -> User:
+    """Consume a verification token and mark the owning user's email as verified."""
+    record = await _consume_action_token(session, raw_token, "verify_email")
+    user = await session.get(User, record.user_id)
+    if user is None:
+        raise InvalidActionTokenError("invalid or expired token")
+    now = datetime.now(UTC)
+    user.email_verified = True
+    await _revoke_unused_action_tokens(session, user.id, "verify_email", now=now)
+    await session.commit()
+    await session.refresh(user)
+    return user
+
+
+async def request_password_reset(
+    session: AsyncSession,
+    email_sender: EmailSender,
+    email: str,
+) -> None:
+    """Issue a reset token and send a link when the email belongs to an account."""
+    user = await get_user_by_email(session, email)
+    if user is None:
+        return
+
+    settings = get_settings()
+    raw_token = await _create_action_token(
+        session, user.id, "reset_password", settings.reset_token_expire_minutes
+    )
+    reset_url = f"{settings.frontend_base_url.rstrip('/')}/reset-password?token={raw_token}"
+    message = EmailMessage(
+        to_email=user.email,
+        subject="Reset your PragatiShala password",
+        body_text=(
+            "We received a request to reset your PragatiShala password.\n\n"
+            f"Choose a new password by visiting:\n{reset_url}\n\n"
+            f"This link expires in {settings.reset_token_expire_minutes} minutes."
+        ),
+    )
+    try:
+        await email_sender.send(message)
+    except Exception:
+        logger.warning("Failed to dispatch password reset email to user_id=%s", user.id)
+
+
+async def reset_password_with_token(
+    session: AsyncSession,
+    raw_token: str,
+    new_password: str,
+) -> None:
+    """Consume a reset token, update Argon2id password, and revoke all active sessions."""
+    record = await _consume_action_token(session, raw_token, "reset_password")
+    user = await session.get(User, record.user_id)
+    if user is None:
+        raise InvalidActionTokenError("invalid or expired token")
+    hashed = await asyncio.to_thread(hash_password, new_password)
+    now = datetime.now(UTC)
+    user.hashed_password = hashed
+    await _revoke_unused_action_tokens(session, user.id, "reset_password", now=now)
+    await revoke_all_user_refresh_tokens(session, user.id, now=now)
+    await session.commit()
 
 
 def _build_token_pair(user_id: int) -> tuple[TokenPair, RefreshToken]:
@@ -566,6 +771,8 @@ def _aware(value: datetime) -> datetime:
 __all__ = [
     "RULE_BASED",
     "AlreadyRegisteredError",
+    "EmailNotVerifiedError",
+    "InvalidActionTokenError",
     "InvalidCredentialsError",
     "NotFoundError",
     "apply_profile_update",
@@ -582,9 +789,13 @@ __all__ = [
     "list_resumes",
     "logout_tokens",
     "register_user",
+    "request_email_verification",
+    "request_password_reset",
+    "reset_password_with_token",
     "revoke_all_user_refresh_tokens",
     "rotate_refresh_token",
     "run_assessment",
     "update_profile",
     "update_resume",
+    "verify_email_token",
 ]

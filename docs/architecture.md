@@ -30,7 +30,7 @@ Domain rules, ownership checks, database persistence, token lifecycle, and event
 
 ORM persistence models (`backend/app/models.py`) and Pydantic transport schemas (`backend/app/schemas.py`) stay separate, converting at the boundary with `model_validate`.
 
-Shared FastAPI dependencies live in `backend/app/deps.py` as `Annotated` aliases (`SessionDep`, `CurrentUser`, `CurrentUserStateless`, `EngineDep`, `BusDep`).
+Shared FastAPI dependencies live in `backend/app/deps.py` as `Annotated` aliases (`SessionDep`, `CurrentUser`, `OptionalCurrentUser`, `CurrentUserStateless`, `EngineDep`, `BusDep`, `EmailSenderDep`).
 
 ### SkillEngine (AI and offline fallback)
 
@@ -46,7 +46,7 @@ Supported providers are `OpenAICompatibleProvider` (OpenAI, Azure gateways, Gemi
 
 Passwords use Argon2id via `argon2-cffi`, offloaded to worker threads with `asyncio.to_thread` so hashing never blocks the async event loop. Unknown-email login attempts burn a precomputed dummy hash check to prevent timing-based user enumeration.
 
-Tokens are HS-family JWTs (HS256 by default, `jwt_algorithm` restricted to `HS256`, `HS384`, or `HS512`) carrying `sub` (ASCII digits user id), `type` (`access` or `refresh`), `exp`, `iat`, `jti`, `iss`, and `aud`. Refresh tokens are stored in `refresh_tokens` and rotated single-use on `POST /api/v1/auth/refresh`. Reusing a revoked refresh token revokes all active refresh tokens for that user, and `POST /api/v1/auth/logout` revokes the supplied refresh token or all active tokens for the authenticated user ([ADR 0002](adr/0002-authentication.md)).
+Tokens are HS-family JWTs (HS256 by default, `jwt_algorithm` restricted to `HS256`, `HS384`, or `HS512`) carrying `sub` (ASCII digits user id), `type` (`access` or `refresh`), `exp`, `iat`, `jti`, `iss`, and `aud`. Refresh tokens are stored in `refresh_tokens` and rotated single-use on `POST /api/v1/auth/refresh`. Reusing a revoked refresh token revokes all active refresh tokens for that user, and `POST /api/v1/auth/logout` revokes the supplied refresh token or all active tokens for the authenticated user and clears auth cookies ([ADR 0002](adr/0002-authentication.md)). Browser sessions use `HttpOnly` access/refresh cookies paired with constant-time double-submit `X-CSRF-Token` checks on mutating cookie requests, while explicit `Authorization: Bearer` headers remain supported for API clients. Email verification and password reset links use SHA-256-hashed single-use tokens in `account_action_tokens` dispatched via `EmailSender` (`console`, `noop`, or `smtp`).
 
 The signing secret must be at least 32 bytes, pass a substring denylist of known placeholders, and meet an entropy floor enforced at startup ([ADR 0006](adr/0006-jwt-secret-policy.md)).
 
@@ -60,22 +60,22 @@ The signing secret must be at least 32 bytes, pass a substring denylist of known
 
 ### Database
 
-Async SQLAlchemy 2.1 runs over `aiosqlite` in development and supports MySQL via `aiomysql` in production. Tables are `users`, `refresh_tokens`, `assessments`, `learning_paths`, `resumes`, `market_reports`, and `schema_upgrades`.
+Async SQLAlchemy 2.1 runs over `aiosqlite` in development and supports MySQL via `aiomysql` in production. Tables are `users`, `refresh_tokens`, `account_action_tokens`, `assessments`, `learning_paths`, `resumes`, `market_reports`, and `schema_upgrades`.
 
 SQLite connections execute `PRAGMA busy_timeout=5000`, `PRAGMA foreign_keys=ON`, and `PRAGMA journal_mode=WAL`, and `init_db()` acquires `BEGIN IMMEDIATE` on SQLite before running idempotent `create_all` and `SCHEMA_UPGRADES` ([ADR 0008](adr/0008-startup-schema-upgrades.md)). Alembic remains deferred until the first destructive schema change or production deployment ([ADR 0003](adr/0003-database-migrations.md)).
 
 ## Frontend
 
-`frontend/src/api/client.ts` is the single typed HTTP client. It injects bearer tokens, retries once through `/api/v1/auth/refresh` on 401 responses without dropping tokens on transient network errors, streams SSE events with fetch, and parses FastAPI errors into `ApiError`.
+`frontend/src/api/client.ts` is the single typed HTTP client. It sends `credentials: "include"` for `HttpOnly` session cookies, attaches `X-CSRF-Token` on mutating requests, retries once through `/api/v1/auth/refresh` on 401 responses without clearing the session on transient network errors, streams SSE events with fetch, and parses FastAPI errors into `ApiError`.
 
-`AuthContext` bootstraps the session with `/auth/me` when a token is stored and handles login, registration, profile updates, and logout (`/auth/logout`). Tokens live in `localStorage` for the current MVP ([ADR 0002](adr/0002-authentication.md)).
+`AuthContext` bootstraps the session with `/auth/me` and handles login, registration, profile updates, verification refreshes, and logout (`/auth/logout`) without `localStorage` token storage ([ADR 0002](adr/0002-authentication.md)).
 
-Routes cover public paths (`/`, `/login`, `/register`) and protected paths (`/assessment`, `/learning-path`, `/resumes`, `/market`, `/profile`). `ProtectedRoute` preserves the requested path across sign-in redirects using `resolveSafeRedirect`. The UI uses a warm editorial Chakra UI v3 theme (`Fraunces`, `Plus Jakarta Sans`, and `JetBrains Mono`) and renders `ActivityStatus` as a polite live region for SSE events.
+Routes cover public paths (`/`, `/login`, `/register`, `/forgot-password`, `/reset-password`, `/verify-email`) and protected paths (`/assessment`, `/learning-path`, `/resumes`, `/market`, `/profile`). `ProtectedRoute` preserves the requested path across sign-in redirects using `resolveSafeRedirect`. The UI uses a warm editorial Chakra UI v3 theme (`Fraunces`, `Plus Jakarta Sans`, and `JetBrains Mono`) and renders `ActivityStatus` as a polite live region for SSE events.
 
 ## ADR index
 
 1. [Backend stack: Python 3.13 and FastAPI, managed with uv](adr/0001-backend-stack.md)
-2. [Authentication: rotating JWT pairs, Argon2id, localStorage tokens](adr/0002-authentication.md)
+2. [Authentication: HttpOnly cookies, CSRF, Argon2id, account recovery](adr/0002-authentication.md)
 3. [Database: create_all now, Alembic later](adr/0003-database-migrations.md)
 4. [Realtime: in-process SSE bus, Redis pub/sub later](adr/0004-realtime.md)
 5. [AI: provider-agnostic clients with deterministic offline fallback](adr/0005-ai-fallback.md)

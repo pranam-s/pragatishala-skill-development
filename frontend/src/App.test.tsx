@@ -2,7 +2,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import { api } from "./api/client";
+import { ApiError, api } from "./api/client";
 import { mockTokens, mockUser, renderWithProviders } from "./test/helpers";
 
 afterEach(() => {
@@ -27,7 +27,9 @@ describe("App", () => {
   it("preserves state.from deep-link redirects through login without racing to /assessment", async () => {
     const user = userEvent.setup();
     vi.spyOn(api, "login").mockResolvedValue(mockTokens);
-    vi.spyOn(api, "me").mockResolvedValue(mockUser);
+    vi.spyOn(api, "me")
+      .mockRejectedValueOnce(new ApiError(401, "unauthorized"))
+      .mockResolvedValue(mockUser);
     vi.spyOn(api, "subscribeEvents").mockResolvedValue(undefined);
 
     renderWithProviders(<App />, { route: "/market" });
@@ -46,7 +48,9 @@ describe("App", () => {
     const user = userEvent.setup();
     vi.spyOn(api, "register").mockResolvedValue(mockUser);
     vi.spyOn(api, "login").mockResolvedValue(mockTokens);
-    vi.spyOn(api, "me").mockResolvedValue(mockUser);
+    vi.spyOn(api, "me")
+      .mockRejectedValueOnce(new ApiError(401, "unauthorized"))
+      .mockResolvedValue(mockUser);
     vi.spyOn(api, "listResumes").mockResolvedValue([]);
     vi.spyOn(api, "subscribeEvents").mockResolvedValue(undefined);
 
@@ -71,6 +75,25 @@ describe("App", () => {
     renderWithProviders(<App />, { route: "/does-not-exist" });
     expect(
       await screen.findByRole("heading", { level: 1, name: /page not found/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders recovery and verification routes cleanly", async () => {
+    const { unmount } = renderWithProviders(<App />, { route: "/forgot-password" });
+    expect(
+      await screen.findByRole("heading", { level: 1, name: /reset your password/i }),
+    ).toBeInTheDocument();
+    unmount();
+
+    const resetView = renderWithProviders(<App />, { route: "/reset-password?token=abc" });
+    expect(
+      await screen.findByRole("heading", { level: 1, name: /choose a new password/i }),
+    ).toBeInTheDocument();
+    resetView.unmount();
+
+    renderWithProviders(<App />, { route: "/verify-email" });
+    expect(
+      await screen.findByRole("heading", { level: 1, name: /verify your email/i }),
     ).toBeInTheDocument();
   });
 

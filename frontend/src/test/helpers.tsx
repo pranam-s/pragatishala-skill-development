@@ -15,6 +15,7 @@ export const mockUser: User = {
   id: 1,
   email: "asha@example.com",
   full_name: "Asha Verma",
+  email_verified: false,
   target_role: "Data Analyst",
   experience_level: "fresher",
   created_at: "2026-09-10T12:00:00",
@@ -33,11 +34,7 @@ export interface RenderOptions {
 }
 
 export function renderWithProviders(ui: ReactNode, options: RenderOptions = {}) {
-  const { route = "/", withUser = false } = options;
-  if (withUser) {
-    localStorage.setItem("pragatishala.access_token", "access-token");
-    localStorage.setItem("pragatishala.refresh_token", "refresh-token");
-  }
+  const { route = "/" } = options;
   return render(
     <ChakraProvider value={system}>
       <MemoryRouter initialEntries={[route]}>

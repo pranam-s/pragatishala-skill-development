@@ -75,6 +75,10 @@ def test_bucket_for_matches_exact_routes() -> None:
     assert bucket_for("POST", "/api/v1/auth/register") == AUTH_BUCKET
     assert bucket_for("POST", "/api/v1/auth/refresh") == AUTH_BUCKET
     assert bucket_for("POST", "/api/v1/auth/logout") == AUTH_BUCKET
+    assert bucket_for("POST", "/api/v1/auth/verify-email/request") == AUTH_BUCKET
+    assert bucket_for("POST", "/api/v1/auth/verify-email") == AUTH_BUCKET
+    assert bucket_for("POST", "/api/v1/auth/forgot-password") == AUTH_BUCKET
+    assert bucket_for("POST", "/api/v1/auth/reset-password") == AUTH_BUCKET
     assert bucket_for("POST", "/api/v1/assessments") == GENERATION_BUCKET
     assert bucket_for("POST", "/api/v1/learning-paths/generate") == GENERATION_BUCKET
     assert bucket_for("POST", "/api/v1/resumes/generate") == GENERATION_BUCKET
