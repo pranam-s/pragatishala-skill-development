@@ -1,10 +1,19 @@
 """End-to-end tests for auth endpoints."""
 
-from datetime import timedelta
+import asyncio
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
+import app.security as security_module
 import pytest
 from app.config import get_settings
-from app.security import _create_token, create_access_token
+from app.database import get_session_factory
+from app.models import RefreshToken, User
+from app.schemas import TokenPair
+from app.security import _create_token, create_access_token, decode_token_claims
+from app.services import InvalidCredentialsError, rotate_refresh_token
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.conftest import login_headers, register_user
 
@@ -95,11 +104,9 @@ async def test_login_unknown_user(client) -> None:
 async def test_login_overlong_password_rejected_before_hashing(
     client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import app.security as security_module
-
     called = False
 
-    def boom(*_args, **_kwargs):
+    def boom(*_args: object, **_kwargs: object) -> bool:
         nonlocal called
         called = True
         raise AssertionError("verify_password should not be called")
@@ -140,12 +147,6 @@ async def test_refresh_flow(client) -> None:
 
 
 async def test_refresh_rejects_expired_stored_token(client) -> None:
-    from datetime import UTC, datetime
-
-    from app.database import get_session_factory
-    from app.models import RefreshToken
-    from sqlalchemy import update
-
     await register_user(client)
     login = await client.post(
         "/api/v1/auth/login",
@@ -289,10 +290,6 @@ async def test_refresh_rejects_deleted_user(client) -> None:
     )
     refresh_token = login.json()["refresh_token"]
 
-    from app.database import get_session_factory
-    from app.models import User
-    from sqlalchemy import delete
-
     async with get_session_factory()() as session:
         await session.execute(delete(User).where(User.email == "user1@example.com"))
         await session.commit()
@@ -344,13 +341,6 @@ async def test_auth_me_token_with_non_numeric_subject(client) -> None:
 
 
 async def test_concurrent_refresh_rotation_allows_only_one_and_revokes_family(client) -> None:
-    import asyncio
-
-    from app.database import get_session_factory
-    from app.schemas import TokenPair
-    from app.services import InvalidCredentialsError, rotate_refresh_token
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     await register_user(client)
     login = await client.post(
         "/api/v1/auth/login",
@@ -361,10 +351,10 @@ async def test_concurrent_refresh_rotation_allows_only_one_and_revokes_family(cl
     barrier = asyncio.Barrier(2)
     orig_get = AsyncSession.get
 
-    async def synced_get(self: AsyncSession, entity: object, ident: object, **kw: object) -> object:
-        res = await orig_get(self, entity, ident, **kw)  # type: ignore[arg-type]
+    async def synced_get(self: AsyncSession, entity: type[Any], ident: Any, **kw: Any) -> Any:
+        res = await orig_get(self, entity, ident, **kw)
         if getattr(entity, "__name__", "") == "RefreshToken":
-            await barrier.wait()
+            await asyncio.wait_for(barrier.wait(), timeout=5)
         return res
 
     factory = get_session_factory()
@@ -396,3 +386,187 @@ async def test_logout_non_numeric_refresh_subject_is_safe_noop(client) -> None:
     )
     response = await client.post("/api/v1/auth/logout", json={"refresh_token": token})
     assert response.status_code == 204
+
+
+async def test_refresh_rejects_mismatched_stored_user_id(client) -> None:
+    await register_user(client, email="u1@example.com")
+    await register_user(client, email="u2@example.com")
+    login1 = await client.post(
+        "/api/v1/auth/login",
+        data={"username": "u1@example.com", "password": "super-secret-pass-123"},
+    )
+    refresh1 = login1.json()["refresh_token"]
+    jti1 = decode_token_claims(refresh1, expected_type="refresh").jti
+
+    async with get_session_factory()() as session:
+        user2 = (
+            await session.execute(select(User).where(User.email == "u2@example.com"))
+        ).scalar_one()
+        await session.execute(
+            update(RefreshToken).where(RefreshToken.jti == jti1).values(user_id=user2.id)
+        )
+        await session.commit()
+
+    response = await client.post("/api/v1/auth/refresh", json={"refresh_token": refresh1})
+    assert response.status_code == 401
+
+
+async def test_refresh_rejects_expired_refresh_jwt(client) -> None:
+    await register_user(client)
+    me = await client.get("/api/v1/auth/me", headers=await login_headers(client))
+    user_id = me.json()["id"]
+    settings = get_settings()
+    expired_jwt = _create_token(
+        str(user_id),
+        "refresh",
+        timedelta(minutes=-1),
+        settings.jwt_secret_key,
+        settings.jwt_algorithm,
+    )
+    response = await client.post("/api/v1/auth/refresh", json={"refresh_token": expired_jwt})
+    assert response.status_code == 401
+
+
+async def test_multi_session_replay_revokes_sibling_sessions(client) -> None:
+    await register_user(client)
+    login1 = await client.post(
+        "/api/v1/auth/login",
+        data={"username": "user1@example.com", "password": "super-secret-pass-123"},
+    )
+    login2 = await client.post(
+        "/api/v1/auth/login",
+        data={"username": "user1@example.com", "password": "super-secret-pass-123"},
+    )
+    r1 = login1.json()["refresh_token"]
+    r2 = login2.json()["refresh_token"]
+
+    # Rotate r1, then replay r1 -> sibling active session r2 must also be revoked.
+    assert (
+        await client.post("/api/v1/auth/refresh", json={"refresh_token": r1})
+    ).status_code == 200
+    assert (
+        await client.post("/api/v1/auth/refresh", json={"refresh_token": r1})
+    ).status_code == 401
+    assert (
+        await client.post("/api/v1/auth/refresh", json={"refresh_token": r2})
+    ).status_code == 401
+
+    # Same on logout-then-replay across two sessions.
+    login3 = await client.post(
+        "/api/v1/auth/login",
+        data={"username": "user1@example.com", "password": "super-secret-pass-123"},
+    )
+    login4 = await client.post(
+        "/api/v1/auth/login",
+        data={"username": "user1@example.com", "password": "super-secret-pass-123"},
+    )
+    r3 = login3.json()["refresh_token"]
+    r4 = login4.json()["refresh_token"]
+    assert (await client.post("/api/v1/auth/logout", json={"refresh_token": r3})).status_code == 204
+    assert (
+        await client.post("/api/v1/auth/refresh", json={"refresh_token": r3})
+    ).status_code == 401
+    assert (
+        await client.post("/api/v1/auth/refresh", json={"refresh_token": r4})
+    ).status_code == 401
+
+
+async def test_logout_edge_cases(client) -> None:
+    await register_user(client)
+    login1 = await client.post(
+        "/api/v1/auth/login",
+        data={"username": "user1@example.com", "password": "super-secret-pass-123"},
+    )
+    login2 = await client.post(
+        "/api/v1/auth/login",
+        data={"username": "user1@example.com", "password": "super-secret-pass-123"},
+    )
+    access1 = login1.json()["access_token"]
+    r1 = login1.json()["refresh_token"]
+    r2 = login2.json()["refresh_token"]
+
+    # Bearer + bogus refresh_token returns 204 and does not revoke valid sessions.
+    bogus_resp = await client.post(
+        "/api/v1/auth/logout",
+        headers={"Authorization": f"Bearer {access1}"},
+        json={"refresh_token": "bogus"},
+    )
+    assert bogus_resp.status_code == 204
+    assert (
+        await client.post("/api/v1/auth/refresh", json={"refresh_token": r2})
+    ).status_code == 200
+
+    # Valid refresh_token + expired Bearer still revokes the supplied refresh_token.
+    settings = get_settings()
+    expired_access = _create_token(
+        "1", "access", timedelta(minutes=-5), settings.jwt_secret_key, settings.jwt_algorithm
+    )
+    assert (
+        await client.post(
+            "/api/v1/auth/logout",
+            headers={"Authorization": f"Bearer {expired_access}"},
+            json={"refresh_token": r1},
+        )
+    ).status_code == 204
+    # Double-logout with same refresh_token is idempotent.
+    assert (await client.post("/api/v1/auth/logout", json={"refresh_token": r1})).status_code == 204
+    assert (
+        await client.post("/api/v1/auth/refresh", json={"refresh_token": r1})
+    ).status_code == 401
+
+    # Empty {} + Bearer revokes all remaining sessions for the user.
+    login3 = await client.post(
+        "/api/v1/auth/login",
+        data={"username": "user1@example.com", "password": "super-secret-pass-123"},
+    )
+    r3 = login3.json()["refresh_token"]
+    assert (
+        await client.post(
+            "/api/v1/auth/logout",
+            headers={"Authorization": f"Bearer {access1}"},
+            json={},
+        )
+    ).status_code == 204
+    assert (
+        await client.post("/api/v1/auth/refresh", json={"refresh_token": r3})
+    ).status_code == 401
+
+
+async def test_login_and_refresh_prune_expired_tokens(client) -> None:
+    await register_user(client)
+    login = await client.post(
+        "/api/v1/auth/login",
+        data={"username": "user1@example.com", "password": "super-secret-pass-123"},
+    )
+    active_refresh = login.json()["refresh_token"]
+    me = await client.get(
+        "/api/v1/auth/me", headers={"Authorization": f"Bearer {login.json()['access_token']}"}
+    )
+    user_id = me.json()["id"]
+
+    # Insert one already-expired row and one unexpired-revoked row (needed for reuse detection).
+    async with get_session_factory()() as session:
+        session.add(
+            RefreshToken(
+                jti="expired-jti",
+                user_id=user_id,
+                expires_at=datetime.now(UTC) - timedelta(hours=1),
+            )
+        )
+        session.add(
+            RefreshToken(
+                jti="unexpired-revoked-jti",
+                user_id=user_id,
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+                revoked_at=datetime.now(UTC),
+            )
+        )
+        await session.commit()
+
+    refreshed = await client.post("/api/v1/auth/refresh", json={"refresh_token": active_refresh})
+    assert refreshed.status_code == 200
+
+    async with get_session_factory()() as session:
+        jtis = set((await session.execute(select(RefreshToken.jti))).scalars())
+    assert "expired-jti" not in jtis
+    assert "unexpired-revoked-jti" in jtis

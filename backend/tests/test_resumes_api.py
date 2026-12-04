@@ -1,5 +1,7 @@
 """End-to-end tests for resume endpoints."""
 
+import pytest
+
 from tests.conftest import login_headers
 
 GENERATE = {
@@ -70,7 +72,7 @@ async def test_get_missing_resume_404(client) -> None:
     assert (await client.get("/api/v1/resumes/1234", headers=headers)).status_code == 404
 
 
-async def test_patch_resume_title_and_content(client) -> None:
+async def test_patch_resume_title_only(client) -> None:
     headers = await login_headers(client)
     created = (await client.post("/api/v1/resumes/generate", headers=headers, json=GENERATE)).json()
 
@@ -80,6 +82,67 @@ async def test_patch_resume_title_and_content(client) -> None:
     assert title_only.status_code == 200
     assert title_only.json()["title"] == "Analytics CV"
     assert title_only.json()["content"] == created["content"]  # untouched
+
+
+async def test_patch_resume_title_and_content(client) -> None:
+    headers = await login_headers(client)
+    created = (await client.post("/api/v1/resumes/generate", headers=headers, json=GENERATE)).json()
+
+    new_content = {
+        "headline": "Asha - Principal Data Analyst",
+        "professional_summary": "Updated summary with impact.",
+        "skills": ["Python", "SQL"],
+        "experience": [{"title": "Lead Analyst", "summary": "- Led analytics."}],
+        "education": [{"institution": "Pune University", "details": "B.Sc. Statistics"}],
+        "projects": [{"name": "Forecasting", "details": "- Built pipeline."}],
+    }
+    response = await client.patch(
+        f"/api/v1/resumes/{created['id']}",
+        headers=headers,
+        json={"title": "Senior Analytics CV", "content": new_content},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["title"] == "Senior Analytics CV"
+    assert body["content"] == new_content
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"headline": ""},
+        {"headline": "x" * 301},
+        {"professional_summary": "x" * 4001},
+        {"skills": ["x" * 101]},
+        {"skills": ["SQL"] * 51},
+        {"experience": [{"title": "x" * 8001}]},
+        {"experience": [{"k" * 65: "val"}]},
+        {"experience": [{"title": "Role"}] * 31},
+        {"education": [{"details": "x" * 2001}]},
+        {"education": [{"institution": "Uni"}] * 21},
+        {"projects": [{"details": "x" * 4001}]},
+        {"projects": [{"name": "Proj"}] * 31},
+    ],
+)
+async def test_patch_resume_content_bounds_rejected(client, override: dict[str, object]) -> None:
+    headers = await login_headers(client)
+    created = (await client.post("/api/v1/resumes/generate", headers=headers, json=GENERATE)).json()
+
+    base_content: dict[str, object] = {
+        "headline": "Asha - Data Analyst",
+        "professional_summary": "Summary.",
+        "skills": ["SQL"],
+        "experience": [],
+        "education": [],
+        "projects": [],
+    }
+    base_content.update(override)
+    response = await client.patch(
+        f"/api/v1/resumes/{created['id']}",
+        headers=headers,
+        json={"content": base_content},
+    )
+    assert response.status_code == 422
 
 
 async def test_patch_resume_content_only(client) -> None:

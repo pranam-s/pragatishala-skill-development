@@ -11,12 +11,15 @@ from app.ai.engine import SkillEngine
 from app.database import get_session, get_session_factory
 from app.events import EventBus, get_event_bus
 from app.models import User
+from app.ratelimit import SlidingWindowLimiter
 from app.security import TokenError, decode_token
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 BusDep = Annotated[EventBus, Depends(get_event_bus)]
+OptionalOAuth2Bearer = Annotated[str | None, Depends(oauth2_scheme_optional)]
 
 
 def get_skill_engine(request: Request) -> SkillEngine:
@@ -25,7 +28,14 @@ def get_skill_engine(request: Request) -> SkillEngine:
     return engine
 
 
+def get_refresh_limiter(request: Request) -> SlidingWindowLimiter:
+    """Return the per-user market-refresh rate limiter."""
+    limiter: SlidingWindowLimiter = request.app.state.refresh_limiter
+    return limiter
+
+
 EngineDep = Annotated[SkillEngine, Depends(get_skill_engine)]
+RefreshLimiterDep = Annotated[SlidingWindowLimiter, Depends(get_refresh_limiter)]
 
 
 def _credentials_exception() -> HTTPException:

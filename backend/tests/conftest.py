@@ -47,10 +47,12 @@ async def _isolated_environment(
     prev_engine = getattr(app.state, "skill_engine", None)
     get_settings.cache_clear()
     app.state.rate_limiter.reset()
+    app.state.refresh_limiter.reset()
     await dispose_engine()
     try:
         yield
     finally:
+        app.dependency_overrides.clear()
         if has_prev_engine:
             app.state.skill_engine = prev_engine
         elif hasattr(app.state, "skill_engine"):

@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import sqlite3
+import weakref
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
@@ -10,6 +11,7 @@ from typing import Any
 import sqlalchemy
 from sqlalchemy import event, text
 from sqlalchemy.engine import Connection
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -57,7 +59,19 @@ _SCHEMA_UPGRADES_TABLE = text(
 
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
-_init_lock = asyncio.Lock()
+_init_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_init_lock() -> asyncio.Lock:
+    """Return the per-event-loop lock serializing startup schema initialization."""
+    loop = asyncio.get_running_loop()
+    lock = _init_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _init_locks[loop] = lock
+    return lock
 
 
 def _configure_sqlite_connection(dbapi_connection: Any, _connection_record: Any) -> None:
@@ -129,12 +143,27 @@ def _apply_schema_upgrades(connection: Connection) -> None:
             continue
         columns = {column["name"] for column in inspector.get_columns(upgrade.table)}
         if upgrade.column not in columns:
-            connection.execute(text(upgrade.ddl))
+            try:
+                connection.execute(text(upgrade.ddl))
+            except OperationalError:
+                inspector.clear_cache()
+                refreshed = {column["name"] for column in inspector.get_columns(upgrade.table)}
+                if upgrade.column not in refreshed:
+                    raise
             inspector.clear_cache()  # later upgrades must re-read altered tables
-        connection.execute(
-            text("INSERT INTO schema_upgrades (version) VALUES (:version)"),
-            {"version": upgrade.version},
-        )
+        try:
+            with connection.begin_nested():
+                connection.execute(
+                    text("INSERT INTO schema_upgrades (version) VALUES (:version)"),
+                    {"version": upgrade.version},
+                )
+        except IntegrityError:
+            existing = connection.execute(
+                text("SELECT 1 FROM schema_upgrades WHERE version = :version"),
+                {"version": upgrade.version},
+            ).first()
+            if existing is None:
+                raise
 
 
 async def init_db() -> None:
@@ -145,13 +174,27 @@ async def init_db() -> None:
     versions (ADR 0008) - ``create_all`` never alters existing tables.
     Idempotent and safe for concurrent SQLite and MySQL startups alike.
     """
-    async with _init_lock:
+    async with _get_init_lock():
         engine = get_engine()
         async with engine.begin() as conn:
             if engine.dialect.name == "sqlite":
                 await conn.exec_driver_sql("BEGIN IMMEDIATE")
-            await conn.run_sync(Base.metadata.create_all)
-            await conn.run_sync(_apply_schema_upgrades)
+            mysql_locked = False
+            if engine.dialect.name == "mysql":
+                got_lock = (
+                    await conn.execute(text("SELECT GET_LOCK('pragatishala_init_db', 30)"))
+                ).scalar_one()
+                if got_lock != 1:
+                    msg = "timed out waiting for MySQL init_db advisory lock"
+                    raise RuntimeError(msg)
+                mysql_locked = True
+            try:
+                await conn.run_sync(Base.metadata.create_all)
+                await conn.run_sync(_apply_schema_upgrades)
+            finally:
+                if mysql_locked:
+                    with contextlib.suppress(SQLAlchemyError):
+                        await conn.execute(text("SELECT RELEASE_LOCK('pragatishala_init_db')"))
 
 
 async def dispose_engine() -> None:
