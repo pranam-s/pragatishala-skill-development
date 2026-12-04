@@ -1,24 +1,46 @@
 """Tests for service-layer business logic and app-level behaviour."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import app.security as security_module
+import app.services as services_module
 import httpx
 import pytest
 from app.ai.engine import RULE_BASED, SkillEngine
+from app.ai.provider import AIError
 from app.config import get_settings
 from app.database import get_session_factory
+from app.deps import get_user_by_email
+from app.events import EventBus
 from app.main import API_PREFIX, app, create_app
-from app.schemas import RegisterRequest, UserUpdate
+from app.models import Assessment, LearningPath, MarketReport, Resume, User
+from app.schemas import (
+    AssessmentCreate,
+    AssessmentResult,
+    MarketInsights,
+    RegisterRequest,
+    ResumeGenerateRequest,
+    UserUpdate,
+)
+from app.security import _DUMMY_HASH
 from app.services import (
     AlreadyRegisteredError,
     InvalidCredentialsError,
+    _aware,
     apply_profile_update,
     authenticate_user,
+    generate_resume,
+    get_market_insights,
+    list_assessments,
+    list_learning_paths,
+    list_resumes,
     register_user,
+    run_assessment,
 )
 from argon2 import PasswordHasher
 from fastapi import FastAPI
+from sqlalchemy import delete, select
 
 from tests.conftest import TEST_SECRET, login_headers
 
@@ -56,22 +78,32 @@ async def test_register_user_duplicate_raises(
 async def test_register_user_integrity_error_race_raises_already_registered(
     initialized_db: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from sqlalchemy.exc import IntegrityError
-
     del initialized_db
     monkeypatch.setattr(security_module, "_hasher", _FAST_HASHER)
     payload = RegisterRequest(email="race@example.com", password="super-secret-pass-123")
-    async with get_session_factory()() as session:
+    factory = get_session_factory()
+    async with factory() as session, factory() as racer:
+        orig_commit = session.commit
 
-        async def fail_commit() -> None:
-            raise IntegrityError("INSERT", {}, Exception("UNIQUE constraint failed"))
+        async def commit_after_competitor() -> None:
+            racer.add(User(email="race@example.com", hashed_password="winner-hash"))
+            await racer.commit()
+            await orig_commit()
 
-        monkeypatch.setattr(session, "commit", fail_commit)
-        with pytest.raises(AlreadyRegisteredError):
+        monkeypatch.setattr(session, "commit", commit_after_competitor)
+        with pytest.raises(AlreadyRegisteredError, match="already exists"):
             await register_user(session, payload)
 
+        # Session was rolled back cleanly and remains usable after IntegrityError.
+        winner = await get_user_by_email(session, "race@example.com")
+        assert winner is not None
+        assert winner.hashed_password == "winner-hash"
 
-async def test_authenticate_wrong_password_raises(client, monkeypatch: pytest.MonkeyPatch) -> None:
+
+async def test_authenticate_wrong_password_raises(
+    initialized_db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del initialized_db
     monkeypatch.setattr(security_module, "_hasher", _FAST_HASHER)
     async with get_session_factory()() as session:
         await register_user(
@@ -82,12 +114,22 @@ async def test_authenticate_wrong_password_raises(client, monkeypatch: pytest.Mo
 
 
 async def test_authenticate_unknown_user_burns_time(
-    client, monkeypatch: pytest.MonkeyPatch
+    initialized_db: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    del initialized_db
     monkeypatch.setattr(security_module, "_hasher", _FAST_HASHER)
+    calls: list[tuple[str, str]] = []
+    real_verify = services_module.verify_password
+
+    def spy_verify(plain: str, hashed: str) -> bool:
+        calls.append((plain, hashed))
+        return real_verify(plain, hashed)
+
+    monkeypatch.setattr(services_module, "verify_password", spy_verify)
     async with get_session_factory()() as session:
         with pytest.raises(InvalidCredentialsError):
             await authenticate_user(session, "nobody@example.com", "whatever-pass")
+    assert calls == [("whatever-pass", _DUMMY_HASH)]
 
 
 def test_apply_profile_update_excludes_unset() -> None:
@@ -182,17 +224,13 @@ async def test_login_headers_helper_roundtrip(client) -> None:
 
 
 def test_aware_normalizes_naive_datetimes() -> None:
-    from datetime import UTC, datetime
-
-    from app.services import _aware
-
     naive = datetime(2026, 1, 1, 12, 0, 0)
     assert _aware(naive).tzinfo is UTC
     aware = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
     assert _aware(aware) is aware
 
 
-async def test_lifespan_configures_engine_and_tables(client) -> None:
+async def test_lifespan_configures_engine_and_tables() -> None:
     async with app.router.lifespan_context(app):
         assert isinstance(app.state.skill_engine, SkillEngine)
         assert app.state.skill_engine.provider_name == RULE_BASED
@@ -203,8 +241,6 @@ async def test_lifespan_configures_engine_and_tables(client) -> None:
 async def test_lifespan_closes_http_client_on_startup_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.ai.provider import AIError
-
     fresh = _fresh_app(tmp_path, monkeypatch, debug=False)
     monkeypatch.setenv("PRAGATISHALA_AI_PROVIDER", "openai")
     get_settings.cache_clear()
@@ -215,18 +251,13 @@ async def test_lifespan_closes_http_client_on_startup_failure(
 
 
 async def test_market_cold_start_race_serves_winner_row(
-    client, monkeypatch: pytest.MonkeyPatch
+    initialized_db: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Two concurrent cold-cache requests must not 500 on the unique role.
 
     The loser of the insert race re-reads the winner's row and serves it.
     """
-    from datetime import UTC, datetime
-
-    from app.models import MarketReport
-    from app.schemas import MarketInsights
-    from app.services import get_market_insights
-
+    del initialized_db
     insights_payload = MarketInsights(
         role="Data Analyst",
         demand_level="high",
@@ -267,10 +298,9 @@ async def test_market_cold_start_race_serves_winner_row(
     assert refreshed_at.tzinfo is not None
 
 
-async def test_market_refresh_bypasses_fresh_cache(client) -> None:
+async def test_market_refresh_bypasses_fresh_cache(initialized_db: None) -> None:
     """refresh=true must regenerate even when the cached row is within TTL."""
-    from app.services import get_market_insights
-
+    del initialized_db
     factory = get_session_factory()
     async with factory() as session:
         engine = SkillEngine(None)
@@ -286,8 +316,6 @@ async def test_market_refresh_bypasses_fresh_cache(client) -> None:
 
 
 async def test_http_endpoint_uses_configured_llm_provider(client) -> None:
-    from app.schemas import AssessmentResult
-
     class _HttpStubProvider:
         name = "stub-llm"
         model = "stub-model-1"
@@ -330,3 +358,55 @@ async def test_security_headers_attached_to_responses(client) -> None:
     assert auth_resp.status_code == 401
     assert auth_resp.headers["x-content-type-options"] == "nosniff"
     assert auth_resp.headers["cache-control"] == "no-store"
+
+
+async def test_list_queries_cap_results_at_100(initialized_db: None) -> None:
+    del initialized_db
+    factory = get_session_factory()
+    async with factory() as session:
+        user = User(email="many@example.com", hashed_password="h")
+        session.add(user)
+        await session.flush()
+
+        for index in range(105):
+            session.add(Assessment(user_id=user.id, input_text=f"Python and SQL #{index}"))
+            session.add(LearningPath(user_id=user.id, target_role="Data Analyst"))
+            session.add(Resume(user_id=user.id, title=f"CV #{index}"))
+        await session.commit()
+
+        assert len(await list_assessments(session, user.id, limit=500)) == 100
+        assert len(await list_learning_paths(session, user.id, limit=500)) == 100
+        assert len(await list_resumes(session, user.id, limit=500)) == 100
+        assert len(await list_assessments(session, user.id, limit=3)) == 3
+
+
+async def test_deleting_user_cascades_owned_records(initialized_db: None) -> None:
+    del initialized_db
+    factory = get_session_factory()
+    bus = EventBus()
+    engine = SkillEngine(None)
+    async with factory() as session:
+        user = User(email="cascade@example.com", hashed_password="h")
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        await run_assessment(
+            session,
+            bus,
+            engine,
+            user,
+            AssessmentCreate(input_text="I have 3 years of experience with Python and SQL."),
+        )
+        session.add(LearningPath(user_id=user.id, target_role="Data Analyst"))
+        await generate_resume(
+            session, bus, engine, user, ResumeGenerateRequest(target_role="Data Analyst")
+        )
+
+        # Delete user via core SQL DELETE (triggers FK ON DELETE CASCADE without ORM cascade).
+        await session.execute(delete(User).where(User.id == user.id))
+        await session.commit()
+
+        assert (await session.execute(select(Assessment))).scalars().all() == []
+        assert (await session.execute(select(LearningPath))).scalars().all() == []
+        assert (await session.execute(select(Resume))).scalars().all() == []

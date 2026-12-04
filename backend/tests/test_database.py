@@ -5,13 +5,17 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+import app.database as database_module
 import httpx
 import pytest
+import sqlalchemy
 from app.ai.engine import SkillEngine
 from app.config import get_settings
 from app.database import (
     Base,
+    _apply_schema_upgrades,
     _build_engine,
+    _get_init_lock,
     dispose_engine,
     get_engine,
     get_session,
@@ -83,7 +87,8 @@ async def test_session_factory_is_cached(monkeypatch: pytest.MonkeyPatch, tmp_pa
     get_settings.cache_clear()
 
 
-async def test_init_db_is_idempotent(client) -> None:
+async def test_init_db_is_idempotent(initialized_db: None) -> None:
+    del initialized_db
     await init_db()
     await init_db()  # second run must not fail
     async with get_engine().connect() as conn:
@@ -95,7 +100,8 @@ async def test_init_db_is_idempotent(client) -> None:
     assert {"users", "assessments", "learning_paths", "resumes", "market_reports"} <= tables
 
 
-async def test_get_session_yields_working_session(client) -> None:
+async def test_get_session_yields_working_session(initialized_db: None) -> None:
+    del initialized_db
     agen = get_session()
     try:
         session = await agen.__anext__()
@@ -106,14 +112,15 @@ async def test_get_session_yields_working_session(client) -> None:
         await agen.aclose()
 
 
-async def test_dispose_engine_resets_singletons(client) -> None:
+async def test_dispose_engine_resets_singletons(initialized_db: None) -> None:
+    del initialized_db
     engine = get_engine()
     await dispose_engine()
     assert get_engine() is not engine
 
 
-async def test_user_defaults(client) -> None:
-    await init_db()
+async def test_user_defaults(initialized_db: None) -> None:
+    del initialized_db
     async with get_session_factory()() as session:
         user = User(email="defaults@example.com", hashed_password="h")
         session.add(user)
@@ -187,3 +194,126 @@ def test_non_sqlite_build_engine_sets_pool_pre_ping(monkeypatch: pytest.MonkeyPa
     _build_engine("mysql+aiomysql://user:pass@db.example.com:3306/app")
     assert captured["kwargs"]["pool_pre_ping"] is True
     assert captured["kwargs"]["pool_recycle"] == 1800
+
+
+async def test_init_lock_is_scoped_per_event_loop() -> None:
+    first = _get_init_lock()
+    assert _get_init_lock() is first
+
+
+async def test_mysql_init_db_acquires_and_releases_advisory_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    executed_sql: list[str] = []
+
+    class _FakeScalarResult:
+        def __init__(self, value: int) -> None:
+            self._value = value
+
+        def scalar_one(self) -> int:
+            return self._value
+
+    class _FakeConn:
+        def __init__(self, lock_result: int = 1) -> None:
+            self._lock_result = lock_result
+
+        async def execute(self, stmt: Any) -> _FakeScalarResult:
+            executed_sql.append(str(stmt))
+            return _FakeScalarResult(self._lock_result)
+
+        async def run_sync(self, fn: Any) -> None:
+            executed_sql.append(f"run_sync:{fn.__name__}")
+
+    class _FakeBegin:
+        def __init__(self, conn: _FakeConn) -> None:
+            self._conn = conn
+
+        async def __aenter__(self) -> _FakeConn:
+            return self._conn
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+    class _FakeDialect:
+        name = "mysql"
+
+    class _FakeEngine:
+        dialect = _FakeDialect()
+
+        def __init__(self, lock_result: int = 1) -> None:
+            self._lock_result = lock_result
+
+        def begin(self) -> _FakeBegin:
+            return _FakeBegin(_FakeConn(self._lock_result))
+
+    monkeypatch.setattr("app.database.get_engine", lambda: _FakeEngine(1))
+    await init_db()
+    assert "SELECT GET_LOCK('pragatishala_init_db', 30)" in executed_sql[0]
+    assert "run_sync:create_all" in executed_sql
+    assert "run_sync:_apply_schema_upgrades" in executed_sql
+    assert "SELECT RELEASE_LOCK('pragatishala_init_db')" in executed_sql[-1]
+
+    executed_sql.clear()
+    monkeypatch.setattr("app.database.get_engine", lambda: _FakeEngine(0))
+    with pytest.raises(RuntimeError, match="advisory lock"):
+        await init_db()
+    assert not any("RELEASE_LOCK" in sql for sql in executed_sql)
+
+
+async def test_apply_schema_upgrades_tolerates_raced_duplicate_column_and_pk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _create_legacy_market_reports(_database_path())
+    async with get_engine().begin() as conn:
+        await conn.execute(text("ALTER TABLE market_reports ADD COLUMN model_used VARCHAR(120)"))
+        await conn.execute(
+            text("CREATE TABLE IF NOT EXISTS schema_upgrades (version VARCHAR(64) PRIMARY KEY)")
+        )
+        await conn.execute(
+            text("INSERT INTO schema_upgrades (version) VALUES ('0002-market-reports-model-used')")
+        )
+
+    real_inspect = sqlalchemy.inspect
+    inspected_once = False
+
+    class _StaleThenFreshInspector:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def get_columns(self, table: str) -> list[dict[str, Any]]:
+            nonlocal inspected_once
+            if not inspected_once:
+                inspected_once = True
+                # Pretend the column is missing on the pre-ALTER check.
+                return [{"name": "role"}]
+            return list(self._inner.get_columns(table))
+
+        def clear_cache(self) -> None:
+            self._inner.clear_cache()
+
+    monkeypatch.setattr(
+        database_module.sqlalchemy,
+        "inspect",
+        lambda conn: _StaleThenFreshInspector(real_inspect(conn)),
+    )
+
+    async with get_engine().begin() as conn:
+
+        def run_with_raced_insert(sync_conn: Any) -> None:
+            orig_execute = sync_conn.execute
+            prechecked = False
+
+            def racing_execute(stmt: Any, *args: Any, **kwargs: Any) -> Any:
+                nonlocal prechecked
+                sql = str(stmt)
+                if "SELECT 1 FROM schema_upgrades" in sql and not prechecked:
+                    prechecked = True
+                    # Pretend the version row was not yet visible before ALTER/INSERT.
+                    return orig_execute(text("SELECT 1 WHERE 0"))
+                return orig_execute(stmt, *args, **kwargs)
+
+            monkeypatch.setattr(sync_conn, "execute", racing_execute)
+            _apply_schema_upgrades(sync_conn)
+
+        await conn.run_sync(run_with_raced_insert)
+    assert await _applied_upgrade_versions() == ["0002-market-reports-model-used"]

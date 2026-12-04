@@ -291,9 +291,60 @@ async def test_zero_limit_disables_a_bucket(client, monkeypatch) -> None:
         assert response.status_code == 201
 
 
-async def test_unthrottled_routes_ignore_limits(client) -> None:
-    for _ in range(12):
+async def test_unthrottled_routes_ignore_limits(client, monkeypatch: pytest.MonkeyPatch) -> None:
+    headers = await login_headers(client)
+    monkeypatch.setenv("PRAGATISHALA_AUTH_RATE_LIMIT_PER_MINUTE", "1")
+    monkeypatch.setenv("PRAGATISHALA_GENERATION_RATE_LIMIT_PER_MINUTE", "1")
+    get_settings.cache_clear()
+    for _ in range(5):
         assert (await client.get("/healthz")).status_code == 200
+        assert (await client.get("/api/v1/assessments", headers=headers)).status_code == 200
+
+
+def test_limiter_sweep_preserves_longer_window_keys() -> None:
+    clock = _FakeClock()
+    limiter = SlidingWindowLimiter(clock=clock)
+    assert limiter.check("market-refresh:1", 1, window=3600.0) == (True, 0)
+
+    clock.now += 120.0  # 60s buckets are stale, 3600s bucket is still live
+    for _ in range(SlidingWindowLimiter._SWEEP_EVERY):
+        limiter.check("steady", 10**6, window=60.0)
+
+    assert "market-refresh:1" in limiter._hits
+    allowed, _retry = limiter.check("market-refresh:1", 1, window=3600.0)
+    assert not allowed
+
+    clock.now += 3600.0
+    for _ in range(SlidingWindowLimiter._SWEEP_EVERY):
+        limiter.check("steady", 10**6, window=60.0)
+    assert "market-refresh:1" not in limiter._hits
+
+
+async def test_middleware_sweep_does_not_evict_market_refresh_budget(
+    client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PRAGATISHALA_MARKET_REFRESH_PER_HOUR", "1")
+    get_settings.cache_clear()
+    headers = await login_headers(client)
+
+    first = await client.get(
+        "/api/v1/market/insights",
+        headers=headers,
+        params={"role": "Data Analyst", "refresh": "true"},
+    )
+    assert first.status_code == 200
+
+    # Trigger a full middleware sweep cycle on the 60s limiter.
+    for _ in range(SlidingWindowLimiter._SWEEP_EVERY):
+        resp = await client.post("/api/v1/auth/logout")
+        assert resp.status_code == 204
+
+    exhausted = await client.get(
+        "/api/v1/market/insights",
+        headers=headers,
+        params={"role": "Data Analyst", "refresh": "true"},
+    )
+    assert exhausted.status_code == 429
 
 
 @pytest.mark.parametrize(
