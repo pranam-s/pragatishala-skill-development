@@ -1,6 +1,6 @@
 # Design: PragatiShala
 
-This document covers the high-level and low-level design of PragatiShala. Deep protocol details live in [architecture.md](architecture.md), decision records in [adr/](adr/), product scope in [PRD.md](PRD.md), and release history in [CHANGELOG.md](../CHANGELOG.md).
+High-level and low-level architecture of PragatiShala. Protocol details live in [architecture.md](architecture.md), decision records in [adr/](adr/), product scope in [PRD.md](PRD.md), and release history in [CHANGELOG.md](../CHANGELOG.md).
 
 ## 1. Product summary
 
@@ -37,7 +37,7 @@ From `/learning-path`, `generate_learning_path` reads the selected or latest ass
 
 On `/resumes`, `generate_resume` drafts a structured resume JSON document (`headline`, `professional_summary`, `skills`, `experience`, `education`, `projects`) and allows partial `PATCH` updates. On `/market`, `get_market_insights` serves cached role snapshots for 24 hours and enforces a per-user hourly limit on `refresh=true` regenerations.
 
-Full-page screenshots from a live local run (`1440x900` viewport) are stored in [screenshots/](screenshots/) as `01-home.png` through `09-profile.png`.
+Full-page screenshots from a local run (`1440x900` viewport) live in [screenshots/](screenshots/) (`01-home.png` through `09-profile.png`).
 
 ## 4. Module breakdown (LLD)
 
@@ -64,7 +64,7 @@ Full-page screenshots from a live local run (`1440x900` viewport) are stored in 
 | `auth/AuthContext.tsx` | Session bootstrap (`/auth/me`), login, registration, profile update, and logout |
 | `components/` | Route pages (`LoginPage`, `RegistrationPage`, `SkillAssessment`, `LearningPath`, `ResumesPage`, `MarketInsightsPage`, `ProfilePage`), `Navbar`, `ActivityStatus`, `EngineBadge`, `ProtectedRoute`, `RouteTitle`, `Footer` |
 | `theme.ts` | Warm editorial Chakra UI v3 system (`Fraunces`, `Plus Jakarta Sans`, `JetBrains Mono`) |
-| `utils/` | Date formatting, stable list keys, and safe post-login redirect validation |
+| `utils/` | Date formatting, stable list keys, input validation, and safe post-login redirect helpers |
 
 Every page enforces accessible semantics: programmatic Chakra `Field` labels, `role="alert"` error banners, `aria-live="polite"` status regions, `aria-current="page"` navigation links, real button elements, and a skip link to `#main-content`.
 
@@ -81,8 +81,6 @@ Every page enforces accessible semantics: programmatic Chakra `Field` labels, `r
 | [0007](adr/0007-rate-limiting.md) | In-process sliding-window rate limiting on auth and generation routes |
 | [0008](adr/0008-startup-schema-upgrades.md) | Versioned startup `SCHEMA_UPGRADES` runner ahead of Alembic |
 
-## 6. Quality gates
+## 6. Verification
 
-Backend checks run Ruff lint and format, strict mypy (`files = ["app"]`), deptry, vulture, and pytest (343 tests including Hypothesis property tests, 98.84% line and branch coverage on `app` with warnings as errors).
-
-Frontend checks run Biome 2.6.10 (`--error-on-warnings`), TypeScript 7.0.2 (`tsc -b --noEmit`), knip, Vitest (66 unit/component tests), Vite 8 production build, and Playwright with `@axe-core/playwright` WCAG 2.1 AA verification. All three suites run automatically in `.github/workflows/ci.yml`.
+Automated checks in `.github/workflows/ci.yml` verify Ruff formatting and linting, strict `mypy` (`files = ["app"]`), `deptry`, `vulture`, and branch-covered `pytest` (including Hypothesis property tests) on the backend, alongside Biome (`--error-on-warnings`), strict TypeScript (`tsc -b --noEmit`), `knip`, Vitest component coverage, Vite production builds, and Playwright + `@axe-core/playwright` WCAG 2.1 AA tests on the frontend.
