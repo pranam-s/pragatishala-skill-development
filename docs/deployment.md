@@ -76,6 +76,7 @@ Startup runs idempotent, versioned column upgrades (`SCHEMA_UPGRADES` in `backen
 
 ```sql
 ALTER TABLE market_reports ADD COLUMN model_used VARCHAR(120) NULL;
+ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT 0;
 ```
 
 Destructive schema changes follow [ADR 0003](adr/0003-database-migrations.md): introduce Alembic before the first destructive migration or production rollout.

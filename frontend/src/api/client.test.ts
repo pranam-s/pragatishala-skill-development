@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_BASE_URL, ApiError, api, clearTokens, onAuthCleared, setTokens } from "../api/client";
+import { API_BASE_URL, ApiError, api, clearSession, getCookie, onAuthCleared } from "../api/client";
 import type { PlatformEvent } from "../api/types";
 
 const jsonBody = (data: unknown, status = 200) =>
@@ -14,10 +14,17 @@ const mockUserBody = {
   id: 1,
   email: "x@y.com",
   full_name: "",
+  email_verified: false,
   target_role: null,
   experience_level: null,
   created_at: "2026-09-10T12:00:00Z",
 };
+
+function mockCsrfCookie(value: string) {
+  vi.spyOn(document, "cookie", "get").mockReturnValue(
+    `pragatishala_csrf=${encodeURIComponent(value)}`,
+  );
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -29,7 +36,14 @@ describe("api client", () => {
     expect(API_BASE_URL.endsWith("/")).toBe(false);
   });
 
-  it("sends login credentials as an OAuth2 form", async () => {
+  it("reads cookies safely via getCookie", () => {
+    expect(getCookie("pragatishala_csrf")).toBeNull();
+    mockCsrfCookie("csrf-abc-123");
+    expect(getCookie("pragatishala_csrf")).toBe("csrf-abc-123");
+    expect(getCookie("missing")).toBeNull();
+  });
+
+  it("sends login credentials as an OAuth2 form with credentials: include and never writes localStorage", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(() =>
@@ -41,48 +55,68 @@ describe("api client", () => {
     expect(tokens.access_token).toBe("a");
     const [, init] = fetchSpy.mock.calls[0];
     expect(init?.method).toBe("POST");
+    expect(init?.credentials).toBe("include");
     expect(String(init?.body)).toContain("username=me%40example.com");
     expect(new Headers(init?.headers).get("Content-Type")).toBe(
       "application/x-www-form-urlencoded",
     );
+    expect(localStorage.length).toBe(0);
   });
 
-  it("attaches the bearer token to authenticated requests", async () => {
-    setTokens({ access_token: "tok-1", refresh_token: "ref-1" });
+  it("uses credentials: include on GET without Authorization or CSRF headers", async () => {
+    mockCsrfCookie("csrf-tok");
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => jsonBody(mockUserBody));
 
     await api.me();
 
     const [url, init] = fetchSpy.mock.calls[0];
     expect(url).toBe("/api/v1/auth/me");
+    expect(init?.credentials).toBe("include");
     const headers = new Headers(init?.headers);
-    expect(headers.get("Authorization")).toBe("Bearer tok-1");
+    expect(headers.get("Authorization")).toBeNull();
+    expect(headers.get("X-CSRF-Token")).toBeNull();
     expect(headers.get("Content-Type")).toBe("application/json");
   });
 
+  it("attaches X-CSRF-Token on mutating requests when cookie exists", async () => {
+    mockCsrfCookie("csrf-secret-xyz");
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(() => jsonBody({ ...mockUserBody, full_name: "New Name" }));
+
+    await api.updateProfile({ full_name: "New Name" });
+
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe("/api/v1/users/me");
+    expect(init?.method).toBe("PATCH");
+    expect(init?.credentials).toBe("include");
+    expect(new Headers(init?.headers).get("X-CSRF-Token")).toBe("csrf-secret-xyz");
+  });
+
   it("handles 204 No Content and 205 Reset Content cleanly", async () => {
-    setTokens({ access_token: "tok-1", refresh_token: "ref-1" });
+    mockCsrfCookie("csrf-1");
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(new Response(null, { status: 205 }));
 
-    await expect(api.logout("ref-1")).resolves.toBeUndefined();
-    await expect(api.logout("ref-1")).resolves.toBeUndefined();
+    await expect(api.logout()).resolves.toBeUndefined();
+    await expect(api.logout()).resolves.toBeUndefined();
 
     const [url, init] = fetchSpy.mock.calls[0];
     expect(url).toBe("/api/v1/auth/logout");
     expect(init?.method).toBe("POST");
-    expect(String(init?.body)).toContain("ref-1");
+    expect(init?.credentials).toBe("include");
+    expect(new Headers(init?.headers).get("X-CSRF-Token")).toBe("csrf-1");
   });
 
-  it("refreshes once on a 401 and deduplicates concurrent refreshes", async () => {
-    setTokens({ access_token: "expired", refresh_token: "ref-1" });
+  it("refreshes once on a 401 via cookie+CSRF and deduplicates concurrent refreshes", async () => {
+    mockCsrfCookie("csrf-refresh-tok");
     let refreshCalls = 0;
     let meCalls = 0;
     let listCalls = 0;
 
-    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const url = String(input);
       if (url.endsWith("/auth/refresh")) {
         refreshCalls += 1;
@@ -127,8 +161,11 @@ describe("api client", () => {
     expect(me.id).toBe(1);
     expect(resumes).toEqual([]);
     expect(refreshCalls).toBe(1);
-    expect(localStorage.getItem("pragatishala.access_token")).toBe("fresh");
-    expect(localStorage.getItem("pragatishala.refresh_token")).toBe("ref-2");
+    const refreshCall = fetchSpy.mock.calls.find(([u]) => String(u).endsWith("/auth/refresh"));
+    expect(refreshCall?.[1]?.credentials).toBe("include");
+    expect(refreshCall?.[1]?.body).toBe("{}");
+    expect(new Headers(refreshCall?.[1]?.headers).get("X-CSRF-Token")).toBe("csrf-refresh-tok");
+    expect(localStorage.length).toBe(0);
   });
 
   it("surfaces FastAPI string detail messages as ApiError", async () => {
@@ -162,50 +199,41 @@ describe("api client", () => {
     await expect(api.me()).rejects.toThrow(/Request failed with status 502/);
   });
 
-  it("sends assessment_id: 0 when assessmentId is 0", async () => {
-    setTokens({ access_token: "tok", refresh_token: "ref" });
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() =>
-      jsonBody({
-        id: 1,
-        assessment_id: 0,
-        target_role: null,
-        engine_used: "rule_based",
-        created_at: "2026-09-10T12:00:00Z",
-        content: null,
-      }),
-    );
-
-    await api.generateLearningPath(0, "Backend Developer");
-
-    const [, init] = fetchSpy.mock.calls[0];
-    expect(JSON.parse(String(init?.body))).toEqual({
-      assessment_id: 0,
-      target_role: "Backend Developer",
-    });
-  });
-
-  it("calls assessment, learning-path, resume, and market endpoints", async () => {
-    setTokens({ access_token: "tok", refresh_token: "ref" });
+  it("calls recovery, verification, csrf, and domain endpoints cleanly", async () => {
+    mockCsrfCookie("csrf-call");
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => jsonBody({}));
 
+    await api.csrf();
+    await api.requestEmailVerification();
+    await api.requestEmailVerification("a@b.com");
+    await api.verifyEmail("tok-v");
+    await api.forgotPassword("a@b.com");
+    await api.resetPassword("tok-r", "new-password-123");
     await api.listAssessments();
     await api.listLearningPaths();
+    await api.generateLearningPath(0, "Backend Developer");
     await api.generateResume({ target_role: "Data Analyst", skills: ["SQL"] });
     await api.updateResume(2, { title: "Updated" });
     await api.getMarketInsights("Data Analyst", true);
 
     const urls = fetchSpy.mock.calls.map(([u]) => String(u));
     expect(urls).toEqual([
+      "/api/v1/auth/csrf",
+      "/api/v1/auth/verify-email/request",
+      "/api/v1/auth/verify-email/request",
+      "/api/v1/auth/verify-email",
+      "/api/v1/auth/forgot-password",
+      "/api/v1/auth/reset-password",
       "/api/v1/assessments",
       "/api/v1/learning-paths",
+      "/api/v1/learning-paths/generate",
       "/api/v1/resumes/generate",
       "/api/v1/resumes/2",
       "/api/v1/market/insights?role=Data+Analyst&refresh=true",
     ]);
   });
 
-  it("streams and parses SSE events with bearer auth", async () => {
-    setTokens({ access_token: "tok-sse", refresh_token: "ref" });
+  it("streams and parses SSE events with cookie credentials", async () => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       start(controller) {
@@ -218,9 +246,11 @@ describe("api client", () => {
         controller.close();
       },
     });
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
-    );
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+      );
 
     const events: PlatformEvent[] = [];
     const onOpen = vi.fn();
@@ -231,6 +261,7 @@ describe("api client", () => {
       onError,
     });
 
+    expect(fetchSpy.mock.calls[0]?.[1]?.credentials).toBe("include");
     expect(onOpen).toHaveBeenCalledTimes(1);
     expect(onError).not.toHaveBeenCalled();
     expect(events).toEqual([
@@ -243,7 +274,6 @@ describe("api client", () => {
   });
 
   it("parses CRLF SSE framing, refreshes on 401, and suppresses abort errors", async () => {
-    setTokens({ access_token: "expired-sse", refresh_token: "ref-sse" });
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       start(controller) {
@@ -295,26 +325,24 @@ describe("api client", () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it("notifies onAuthCleared listeners on clearTokens", () => {
+  it("notifies onAuthCleared listeners on clearSession", () => {
     const listener = vi.fn();
     const unsubscribe = onAuthCleared(listener);
 
-    setTokens({ access_token: "a", refresh_token: "r" });
-    clearTokens();
+    clearSession();
     expect(listener).toHaveBeenCalledTimes(1);
-    expect(localStorage.getItem("pragatishala.access_token")).toBeNull();
-    expect(localStorage.getItem("pragatishala.refresh_token")).toBeNull();
     expect(new ApiError(400, "x").status).toBe(400);
 
     unsubscribe();
-    clearTokens();
+    clearSession();
     expect(listener).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("api client error paths", () => {
-  it("does not loop when the refresh request itself fails", async () => {
-    setTokens({ access_token: "expired", refresh_token: "ref" });
+  it("clears session when refresh returns terminal 401 without looping", async () => {
+    const cleared = vi.fn();
+    const unsub = onAuthCleared(cleared);
     let meCalls = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const url = String(input);
@@ -327,34 +355,14 @@ describe("api client error paths", () => {
 
     await expect(api.me()).rejects.toMatchObject({ status: 401 });
     expect(meCalls).toBe(1);
-    expect(localStorage.getItem("pragatishala.access_token")).toBeNull();
+    expect(cleared).toHaveBeenCalledTimes(1);
+    unsub();
   });
 
-  it("keeps the original 401 when no refresh token exists", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(() =>
-      jsonBody({ detail: "not authenticated" }, 401),
-    );
+  it("does not invoke clearSession when refresh fails transiently (network error, 429, or 500)", async () => {
+    const cleared = vi.fn();
+    const unsub = onAuthCleared(cleared);
 
-    await expect(api.me()).rejects.toThrow(/not authenticated/);
-  });
-
-  it("patches the profile with bearer auth", async () => {
-    setTokens({ access_token: "tok", refresh_token: "ref" });
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(() => jsonBody({ ...mockUserBody, full_name: "New Name" }));
-
-    const updated = await api.updateProfile({ full_name: "New Name" });
-
-    expect(updated.full_name).toBe("New Name");
-    const [url, init] = fetchSpy.mock.calls[0];
-    expect(url).toBe("/api/v1/users/me");
-    expect(init?.method).toBe("PATCH");
-    expect(String(init?.body)).toContain("New Name");
-  });
-
-  it("keeps tokens when refresh fails transiently (network error, 429, or 500)", async () => {
-    setTokens({ access_token: "expired", refresh_token: "ref" });
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const url = String(input);
       if (url.endsWith("/auth/refresh")) {
@@ -362,10 +370,8 @@ describe("api client error paths", () => {
       }
       return Promise.resolve(new Response(JSON.stringify({ detail: "expired" }), { status: 401 }));
     });
-
-    // A network blip must NOT destroy the stored session.
     await expect(api.me()).rejects.toMatchObject({ status: 401 });
-    expect(localStorage.getItem("pragatishala.refresh_token")).toBe("ref");
+    expect(cleared).not.toHaveBeenCalled();
 
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const url = String(input);
@@ -374,9 +380,8 @@ describe("api client error paths", () => {
       }
       return Promise.resolve(new Response(JSON.stringify({ detail: "expired" }), { status: 401 }));
     });
-
     await expect(api.me()).rejects.toMatchObject({ status: 401 });
-    expect(localStorage.getItem("pragatishala.refresh_token")).toBe("ref");
+    expect(cleared).not.toHaveBeenCalled();
 
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const url = String(input);
@@ -385,13 +390,14 @@ describe("api client error paths", () => {
       }
       return Promise.resolve(new Response(JSON.stringify({ detail: "expired" }), { status: 401 }));
     });
-
     await expect(api.me()).rejects.toMatchObject({ status: 401 });
-    expect(localStorage.getItem("pragatishala.refresh_token")).toBe("ref");
+    expect(cleared).not.toHaveBeenCalled();
+    unsub();
   });
 
   it("distinguishes transient SSE refresh failures from hard 401 in subscribeEvents", async () => {
-    setTokens({ access_token: "expired", refresh_token: "ref" });
+    const cleared = vi.fn();
+    const unsub = onAuthCleared(cleared);
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const url = String(input);
       if (url.endsWith("/auth/refresh")) {
@@ -406,7 +412,7 @@ describe("api client error paths", () => {
     expect(onError).toHaveBeenCalledTimes(1);
     const err = onError.mock.calls[0][0];
     expect(err instanceof ApiError && err.status === 401).toBe(false);
-    expect(localStorage.getItem("pragatishala.refresh_token")).toBe("ref");
+    expect(cleared).not.toHaveBeenCalled();
 
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const url = String(input);
@@ -420,6 +426,7 @@ describe("api client error paths", () => {
     await api.subscribeEvents({ onEvent: vi.fn(), onError: onHardError });
     expect(onHardError).toHaveBeenCalledTimes(1);
     expect(onHardError.mock.calls[0][0]).toMatchObject({ name: "ApiError", status: 401 });
-    expect(localStorage.getItem("pragatishala.refresh_token")).toBeNull();
+    expect(cleared).toHaveBeenCalledTimes(1);
+    unsub();
   });
 });

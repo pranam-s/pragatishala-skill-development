@@ -49,18 +49,24 @@ test.describe("PragatiShala E2E journey & WCAG 2.1 AA compliance", () => {
     );
     await page.getByRole("button", { name: /create account/i }).click();
 
-    // Lands on /assessment signed in and opens live SSE stream
+    // Lands on /assessment signed in and opens live SSE stream without localStorage tokens
     await expect(page).toHaveURL(/\/assessment$/);
     await expect(page).toHaveTitle("Skill assessment — PragatiShala");
     await expect(page.getByText(`Signed in as ${uniqueEmail}`)).toBeVisible();
     await eventsStreamPromise;
+    const storedKeysAfterRegister = await page.evaluate(() => Object.keys(localStorage));
+    expect(storedKeysAfterRegister.filter((k) => k.startsWith("pragatishala."))).toEqual([]);
 
-    // 3. Profile update
+    // 3. Profile update & email verification status
     await page.getByRole("link", { name: /^profile$/i }).click();
     await expect(page).toHaveURL(/\/profile$/);
     await expect(page).toHaveTitle("Profile — PragatiShala");
     await expect(page.getByRole("heading", { level: 1, name: /your profile/i })).toBeVisible();
+    await expect(page.getByText("Not verified")).toBeVisible();
     await expectZeroAxeViolations(page, "ProfilePage");
+
+    await page.getByRole("button", { name: /resend verification email/i }).click();
+    await expect(page.getByRole("status")).toContainText(/verification link has been sent/i);
 
     await page.getByLabel(/full name/i).fill("Asha Verma Updated");
     await page.getByLabel(/target role/i).fill("Backend Developer");
@@ -192,5 +198,42 @@ test.describe("PragatiShala E2E journey & WCAG 2.1 AA compliance", () => {
     await expect(page).toHaveURL(/\/resumes$/);
     await expect(page).toHaveTitle("Resumes — PragatiShala");
     await expect(page.getByRole("heading", { level: 1, name: /resume builder/i })).toBeVisible();
+    const storedKeysAfterLogin = await page.evaluate(() => Object.keys(localStorage));
+    expect(storedKeysAfterLogin.filter((k) => k.startsWith("pragatishala."))).toEqual([]);
+
+    // 10. Account recovery & email verification routes (desktop & mobile WCAG 2.1 AA)
+    await page.getByRole("button", { name: /log out/i }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    await page.getByRole("link", { name: /forgot password\?/i }).click();
+    await expect(page).toHaveURL(/\/forgot-password$/);
+    await expect(page).toHaveTitle("Forgot password — PragatiShala");
+    await expectZeroAxeViolations(page, "ForgotPasswordPage");
+
+    await page.getByLabel(/email address/i).fill(uniqueEmail);
+    await page.getByRole("button", { name: /send reset link/i }).click();
+    await expect(page.getByRole("status")).toContainText(/password reset link has been sent/i);
+
+    await page.goto("/reset-password?token=demo-reset-token");
+    await expect(page).toHaveTitle("Reset password — PragatiShala");
+    await expect(page.getByLabel(/reset token/i)).toHaveValue("demo-reset-token");
+    await expectZeroAxeViolations(page, "ResetPasswordPage");
+
+    await page.goto("/verify-email");
+    await expect(page).toHaveTitle("Verify email — PragatiShala");
+    await expectZeroAxeViolations(page, "VerifyEmailPage");
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    for (const [route, label] of [
+      ["/forgot-password", "ForgotPasswordPage mobile 375x812"],
+      ["/reset-password?token=demo-reset-token", "ResetPasswordPage mobile 375x812"],
+      ["/verify-email", "VerifyEmailPage mobile 375x812"],
+    ] as const) {
+      await page.goto(route);
+      const mobileOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      );
+      expect(mobileOverflow).toBe(false);
+      await expectZeroAxeViolations(page, label);
+    }
   });
 });

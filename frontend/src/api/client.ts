@@ -3,15 +3,18 @@
  *
  * - Base URL defaults to a relative `/api/v1` (the Vite dev server proxies it
  *   to FastAPI — see `vite.config.ts`); override with `VITE_API_BASE_URL`.
- * - Access tokens are attached automatically; on a 401 the client shares a
- *   single in-flight refresh promise before retrying so parallel 401s do not
- *   race rotated refresh tokens.
+ * - Sessions use HttpOnly cookies (`credentials: "include"`) paired with a
+ *   double-submit CSRF header (`X-CSRF-Token`) read from `pragatishala_csrf`.
+ * - On a 401 the client shares a single in-flight refresh promise before
+ *   retrying so parallel 401s do not race rotated refresh tokens.
  */
 
 import type {
   Assessment,
+  CsrfTokenResponse,
   LearningPath,
   MarketInsightsRead,
+  MessageResponse,
   PlatformEvent,
   Resume,
   ResumeGeneratePayload,
@@ -23,8 +26,9 @@ import type {
 const rawBaseUrl: string = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
 export const API_BASE_URL: string = rawBaseUrl.replace(/\/+$/, "");
 
-const ACCESS_KEY = "pragatishala.access_token";
-const REFRESH_KEY = "pragatishala.refresh_token";
+const CSRF_COOKIE_NAME = "pragatishala_csrf";
+const CSRF_HEADER_NAME = "X-CSRF-Token";
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 export class ApiError extends Error {
   readonly status: number;
@@ -36,17 +40,21 @@ export class ApiError extends Error {
   }
 }
 
-export function getAccessToken(): string | null {
-  return localStorage.getItem(ACCESS_KEY);
-}
-
-export function getRefreshToken(): string | null {
-  return localStorage.getItem(REFRESH_KEY);
-}
-
-export function setTokens(tokens: Pick<TokenPair, "access_token" | "refresh_token">): void {
-  localStorage.setItem(ACCESS_KEY, tokens.access_token);
-  localStorage.setItem(REFRESH_KEY, tokens.refresh_token);
+export function getCookie(name: string): string | null {
+  if (typeof document === "undefined" || !document.cookie) return null;
+  const prefix = `${name}=`;
+  for (const part of document.cookie.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      const raw = trimmed.slice(prefix.length);
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw;
+      }
+    }
+  }
+  return null;
 }
 
 type AuthClearedListener = () => void;
@@ -59,9 +67,7 @@ export function onAuthCleared(listener: AuthClearedListener): () => void {
   };
 }
 
-export function clearTokens(): void {
-  localStorage.removeItem(ACCESS_KEY);
-  localStorage.removeItem(REFRESH_KEY);
+export function clearSession(): void {
   for (const listener of authClearedListeners) {
     listener();
   }
@@ -69,17 +75,17 @@ export function clearTokens(): void {
 
 function buildHeaders(
   extra: HeadersInit | undefined,
-  auth: boolean,
+  method: string,
   defaultContentType: string | null = "application/json",
 ): Headers {
   const headers = new Headers(extra);
   if (defaultContentType && !headers.has("Content-Type")) {
     headers.set("Content-Type", defaultContentType);
   }
-  if (auth) {
-    const token = getAccessToken();
-    if (token) {
-      headers.set("Authorization", `Bearer ${token}`);
+  if (MUTATING_METHODS.has(method.toUpperCase())) {
+    const csrf = getCookie(CSRF_COOKIE_NAME);
+    if (csrf && !headers.has(CSRF_HEADER_NAME)) {
+      headers.set(CSRF_HEADER_NAME, csrf);
     }
   }
   return headers;
@@ -111,31 +117,33 @@ async function readError(response: Response): Promise<string> {
   return `Request failed with status ${response.status}`;
 }
 
-let refreshInFlight: Promise<boolean> | null = null;
+type RefreshOutcome = "ok" | "transient" | "unauthorized";
 
-async function performRefresh(): Promise<boolean> {
-  const refreshToken = getRefreshToken();
-  if (!refreshToken) return false;
+let refreshInFlight: Promise<RefreshOutcome> | null = null;
+
+async function performRefresh(): Promise<RefreshOutcome> {
   try {
+    const headers = buildHeaders(undefined, "POST", "application/json");
     const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
       method: "POST",
-      headers: new Headers({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ refresh_token: refreshToken }),
+      credentials: "include",
+      headers,
+      body: JSON.stringify({}),
     });
     if (!response.ok) {
       if (response.status < 500 && response.status !== 429) {
-        clearTokens();
+        clearSession();
+        return "unauthorized";
       }
-      return false;
+      return "transient";
     }
-    setTokens((await response.json()) as TokenPair);
-    return true;
+    return "ok";
   } catch {
-    return false;
+    return "transient";
   }
 }
 
-function tryRefresh(): Promise<boolean> {
+function tryRefresh(): Promise<RefreshOutcome> {
   if (refreshInFlight) {
     return refreshInFlight;
   }
@@ -145,17 +153,19 @@ function tryRefresh(): Promise<boolean> {
   return refreshInFlight;
 }
 
-async function request<T>(
-  path: string,
-  init: RequestInit & { auth?: boolean },
-  allowRefresh: boolean,
-): Promise<T> {
-  const headers = buildHeaders(init.headers, init.auth !== false);
-  const response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+async function request<T>(path: string, init: RequestInit, allowRefresh: boolean): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase();
+  const headers = buildHeaders(init.headers, method);
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    method,
+    credentials: "include",
+    headers,
+  });
 
-  if (response.status === 401 && allowRefresh && getRefreshToken()) {
-    const refreshed = await tryRefresh();
-    if (refreshed) return request<T>(path, init, false);
+  if (response.status === 401 && allowRefresh) {
+    const outcome = await tryRefresh();
+    if (outcome === "ok") return request<T>(path, init, false);
   }
   if (!response.ok) {
     throw new ApiError(response.status, await readError(response));
@@ -203,10 +213,14 @@ function parseSseFrame(frame: string): PlatformEvent | null {
 }
 
 export const api = {
+  csrf(): Promise<CsrfTokenResponse> {
+    return request<CsrfTokenResponse>("/auth/csrf", { method: "GET" }, false);
+  },
+
   register(payload: RegisterPayload): Promise<User> {
     return request<User>(
       "/auth/register",
-      { method: "POST", body: JSON.stringify(payload), auth: false },
+      { method: "POST", body: JSON.stringify(payload) },
       false,
     );
   },
@@ -220,25 +234,52 @@ export const api = {
         method: "POST",
         body: form.toString(),
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        auth: false,
       },
       false,
     );
   },
 
-  logout(refreshToken?: string | null): Promise<void> {
-    return request<void>(
-      "/auth/logout",
-      {
-        method: "POST",
-        body: JSON.stringify(refreshToken ? { refresh_token: refreshToken } : {}),
-      },
-      false,
-    );
+  logout(): Promise<void> {
+    return request<void>("/auth/logout", { method: "POST", body: JSON.stringify({}) }, false);
   },
 
   me(): Promise<User> {
     return request<User>("/auth/me", { method: "GET" }, true);
+  },
+
+  requestEmailVerification(email?: string): Promise<MessageResponse> {
+    return request<MessageResponse>(
+      "/auth/verify-email/request",
+      {
+        method: "POST",
+        body: JSON.stringify(email ? { email } : {}),
+      },
+      !email,
+    );
+  },
+
+  verifyEmail(token: string): Promise<MessageResponse> {
+    return request<MessageResponse>(
+      "/auth/verify-email",
+      { method: "POST", body: JSON.stringify({ token }) },
+      false,
+    );
+  },
+
+  forgotPassword(email: string): Promise<MessageResponse> {
+    return request<MessageResponse>(
+      "/auth/forgot-password",
+      { method: "POST", body: JSON.stringify({ email }) },
+      false,
+    );
+  },
+
+  resetPassword(token: string, newPassword: string): Promise<MessageResponse> {
+    return request<MessageResponse>(
+      "/auth/reset-password",
+      { method: "POST", body: JSON.stringify({ token, new_password: newPassword }) },
+      false,
+    );
   },
 
   updateProfile(
@@ -323,14 +364,18 @@ export const api = {
     signal,
   }: SubscribeEventsOptions): Promise<void> {
     const connect = async (allowRefresh: boolean): Promise<Response> => {
-      const headers = buildHeaders({ Accept: "text/event-stream" }, true, null);
-      const response = await fetch(`${API_BASE_URL}/events`, { method: "GET", headers, signal });
-      if (response.status === 401 && allowRefresh && getRefreshToken()) {
+      const headers = buildHeaders({ Accept: "text/event-stream" }, "GET", null);
+      const response = await fetch(`${API_BASE_URL}/events`, {
+        method: "GET",
+        credentials: "include",
+        headers,
+        signal,
+      });
+      if (response.status === 401 && allowRefresh) {
         await response.body?.cancel().catch(() => undefined);
-        const refreshed = await tryRefresh();
-        if (refreshed) return connect(false);
-        // Preserve retryable status when refresh failed transiently (tokens still stored).
-        if (getRefreshToken()) {
+        const outcome = await tryRefresh();
+        if (outcome === "ok") return connect(false);
+        if (outcome === "transient") {
           throw new Error("Temporary session refresh failure");
         }
       }

@@ -109,8 +109,9 @@ backend/
     main.py      # FastAPI factory, SecurityHeadersMiddleware, CORS, RateLimitMiddleware, lifespan
     config.py    # PRAGATISHALA_* settings and startup secret validators
     database.py  # async SQLAlchemy engine, SQLite PRAGMAs, startup schema upgrades
-    deps.py      # Annotated dependency aliases
-    models.py    # ORM tables (User, RefreshToken, Assessment, LearningPath, Resume, MarketReport)
+    deps.py      # Annotated dependency aliases and cookie/CSRF auth extractors
+    email.py     # EmailSender abstraction (console, noop, SMTP)
+    models.py    # ORM tables (User, RefreshToken, AccountActionToken, Assessment, LearningPath, Resume, MarketReport)
     ratelimit.py # in-process ASGI sliding-window rate limiter
     schemas.py   # Pydantic request and response contracts
     security.py  # Argon2id hashing (worker-thread offloaded) and JWT encoding/decoding
