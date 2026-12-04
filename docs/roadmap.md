@@ -4,7 +4,7 @@ Upcoming work ordered by operational risk and learner value. Architectural shift
 
 ## Platform hardening
 
-External production rollouts still need Alembic ([ADR 0003](adr/0003-database-migrations.md)) replacing the additive startup runner in `SCHEMA_UPGRADES` ([ADR 0008](adr/0008-startup-schema-upgrades.md)), plus a CI job exercising live Redis alongside `RedisEventBus` ([ADR 0004](adr/0004-realtime.md)) and `RedisSlidingWindowLimiter` ([ADR 0007](adr/0007-rate-limiting.md)). On auth hardening, OAuth social login and per-account lockout policies remain open beyond the current per-IP rate limiting. On verification, wiring `mutmut` 3.x into Linux CI alongside Hypothesis tests and running manual NVDA and VoiceOver passes per release remain open.
+CI now exercises live MySQL 8.4 with Alembic (`0001_initial_schema.py`) and runs `mutmut` 3.x over `app/security.py` and `app/ratelimit.py`, while a CI job exercising a live Redis container alongside `RedisEventBus` ([ADR 0004](adr/0004-realtime.md)) and `RedisSlidingWindowLimiter` ([ADR 0007](adr/0007-rate-limiting.md)) remains open. On auth hardening, OAuth social login and per-account lockout policies remain open beyond the current per-IP rate limiting. On verification, expanding mutation testing across service modules and running manual NVDA and VoiceOver passes per release remain open.
 
 ## Product capabilities
 
@@ -12,4 +12,4 @@ On the learner side, open features include comparing assessment history over tim
 
 ## Operations and packaging
 
-Packaging and operations still lack a `Dockerfile` and Compose setup, a MySQL CI job exercising startup schema upgrades outside SQLite, and TLS certificate rollout examples in [deployment.md](deployment.md).
+Container builds and Compose orchestration (`backend/Dockerfile`, `frontend/Dockerfile`, `docker-compose.yml`) are now in place; TLS certificate rollout and reverse-proxy automation examples in [deployment.md](deployment.md) remain open.

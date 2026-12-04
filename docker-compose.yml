@@ -1,0 +1,82 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-pragatishala}
+      MYSQL_USER: ${MYSQL_USER:-pragatishala}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-pragatishala-dev-password}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-pragatishala-root-password}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      PRAGATISHALA_DATABASE_URL: mysql+aiomysql://${MYSQL_USER:-pragatishala}:${MYSQL_PASSWORD:-pragatishala-dev-password}@mysql:3306/${MYSQL_DATABASE:-pragatishala}
+      PRAGATISHALA_REDIS_URL: redis://redis:6379/0
+      PRAGATISHALA_JWT_SECRET_KEY: ${PRAGATISHALA_JWT_SECRET_KEY:?Set PRAGATISHALA_JWT_SECRET_KEY in your env file}
+      PRAGATISHALA_CORS_ORIGINS: ${PRAGATISHALA_CORS_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+      PRAGATISHALA_FRONTEND_BASE_URL: ${PRAGATISHALA_FRONTEND_BASE_URL:-http://localhost:8080}
+      PRAGATISHALA_WEB_WORKERS: ${PRAGATISHALA_WEB_WORKERS:-2}
+      PRAGATISHALA_AI_PROVIDER: ${PRAGATISHALA_AI_PROVIDER:-auto}
+      PRAGATISHALA_OPENAI_API_KEY: ${PRAGATISHALA_OPENAI_API_KEY:-}
+      PRAGATISHALA_ANTHROPIC_API_KEY: ${PRAGATISHALA_ANTHROPIC_API_KEY:-}
+      PRAGATISHALA_DEBUG: ${PRAGATISHALA_DEBUG:-false}
+    command:
+      [
+        "sh",
+        "-c",
+        "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${PRAGATISHALA_WEB_WORKERS:-2} --proxy-headers --forwarded-allow-ips=127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
+      ]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  frontend:
+    build:
+      context: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "8080:80"
+
+volumes:
+  mysql_data:
+  redis_data:

@@ -69,7 +69,7 @@ The SSE route (`GET /api/v1/events`) is excluded from request rate limiting (whi
 
 Generate the JWT signing key with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Startup validation rejects placeholder substrings and degenerate keys, acting as a configuration guardrail rather than a strength meter.
 
-Point `PRAGATISHALA_DATABASE_URL` at MySQL (`mysql+aiomysql://...`) for production. SQLite with WAL mode is intended for local development and testing, and the MySQL path is not yet exercised in CI (see [limitations](limitations.md)).
+Point `PRAGATISHALA_DATABASE_URL` at MySQL (`mysql+aiomysql://...`) for production. SQLite with WAL mode is intended for local development and testing, while live MySQL 8.4 persistence, advisory startup locking, and Alembic parity are verified in CI (`backend/tests_mysql/test_mysql_integration.py`).
 
 For multi-worker deployments, set `PRAGATISHALA_REDIS_URL` (`redis://...` or `rediss://...`). Leave it unset for single-worker in-process operation. Use `PRAGATISHALA_REDIS_KEY_PREFIX` (default `pragatishala`) when sharing one Redis instance across environments.
 
@@ -87,13 +87,25 @@ scripts/e2e_smoke.sh https://your-host/api/v1
 
 The smoke script tests registration, login, assessment, learning path, resume, live SSE events, market caching and refresh, refresh token rotation and reuse rejection, `/auth/logout` revocation, and rate-limit enforcement. Because the script intentionally exhausts the auth bucket for its source IP, wait at least 60 seconds before re-running it against the same host.
 
-## 6. Schema upgrades
+## 6. Schema migrations and upgrades
 
-Startup runs idempotent, versioned column upgrades (`SCHEMA_UPGRADES` in `backend/app/database.py`, recorded in `schema_upgrades`) after `create_all` ([ADR 0008](adr/0008-startup-schema-upgrades.md)). For externally managed databases, apply the equivalent SQL ahead of rollout:
+Production and containerized MySQL deployments run Alembic from `backend/` ([ADR 0003](adr/0003-database-migrations.md)):
 
-```sql
-ALTER TABLE market_reports ADD COLUMN model_used VARCHAR(120) NULL;
-ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT 0;
+```bash
+uv run alembic upgrade head
+uv run alembic check
 ```
 
-Destructive schema changes follow [ADR 0003](adr/0003-database-migrations.md): introduce Alembic before the first destructive migration or production rollout.
+Startup `init_db()` also runs `Base.metadata.create_all` and idempotent, versioned column upgrades (`SCHEMA_UPGRADES` in `backend/app/database.py`, recorded in `schema_upgrades`) ([ADR 0008](adr/0008-startup-schema-upgrades.md)) so disposable local SQLite databases and test environments initialize without manual steps.
+
+## 7. Docker Compose deployment
+
+A root `docker-compose.yml` packages MySQL 8.4, Redis 7, the Python 3.13 backend (`backend/Dockerfile`), and the nginx SPA proxy (`frontend/Dockerfile`, `frontend/nginx.conf`) with SSE buffering disabled on `/api/`:
+
+```bash
+cp .env.docker.example .env
+# Generate and paste PRAGATISHALA_JWT_SECRET_KEY into .env
+docker compose --env-file .env up --build
+```
+
+The Compose backend command executes `alembic upgrade head` once MySQL is healthy, then launches `uvicorn` with Redis-backed rate limiting and SSE pub/sub enabled across workers (`http://localhost:8080`).
