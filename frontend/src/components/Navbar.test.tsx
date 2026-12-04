@@ -50,6 +50,6 @@ describe("Navbar", () => {
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: /log out/i })).not.toBeInTheDocument();
     });
-    expect(logoutSpy).toHaveBeenCalledWith("refresh-token");
+    expect(logoutSpy).toHaveBeenCalledWith();
   });
 });

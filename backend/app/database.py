@@ -50,6 +50,12 @@ SCHEMA_UPGRADES: tuple[SchemaUpgrade, ...] = (
         column="model_used",
         ddl="ALTER TABLE market_reports ADD COLUMN model_used VARCHAR(120)",
     ),
+    SchemaUpgrade(
+        version="0003-users-email-verified",
+        table="users",
+        column="email_verified",
+        ddl="ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT 0",
+    ),
 )
 
 _SCHEMA_UPGRADES_TABLE = text(

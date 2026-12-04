@@ -155,14 +155,21 @@ export default function LoginPage() {
             </Stack>
           </form>
 
-          <Text fontSize="sm">
-            New here?{" "}
-            <Link asChild color="brand.fg" fontWeight="semibold" textDecoration="underline">
-              <RouterLink to="/register" state={location.state}>
-                Create an account
-              </RouterLink>
-            </Link>
-          </Text>
+          <Stack gap={2} fontSize="sm">
+            <Text>
+              <Link asChild color="brand.fg" fontWeight="semibold" textDecoration="underline">
+                <RouterLink to="/forgot-password">Forgot password?</RouterLink>
+              </Link>
+            </Text>
+            <Text>
+              New here?{" "}
+              <Link asChild color="brand.fg" fontWeight="semibold" textDecoration="underline">
+                <RouterLink to="/register" state={location.state}>
+                  Create an account
+                </RouterLink>
+              </Link>
+            </Text>
+          </Stack>
         </Stack>
       </Box>
     </Box>

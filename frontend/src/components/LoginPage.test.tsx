@@ -15,12 +15,16 @@ afterEach(() => {
 });
 
 describe("LoginPage", () => {
-  it("renders labelled, focusable form controls", () => {
+  it("renders labelled, focusable form controls and forgot-password link", () => {
     renderWithProviders(<LoginPage />, { route: "/login" });
     expect(screen.getByRole("heading", { level: 1, name: /sign in/i })).toBeInTheDocument();
     expect(screen.getByLabelText(/email address/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/password/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /sign in/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /forgot password\?/i })).toHaveAttribute(
+      "href",
+      "/forgot-password",
+    );
   });
 
   it("validates email and required password client-side", async () => {
@@ -43,7 +47,7 @@ describe("LoginPage", () => {
     expect(loginSpy).not.toHaveBeenCalled();
   });
 
-  it("performs the login flow and stores the issued tokens", async () => {
+  it("performs the login flow without writing localStorage", async () => {
     const user = userEvent.setup();
     const loginSpy = vi.spyOn(api, "login").mockResolvedValue(mockTokens);
     const meSpy = vi.spyOn(api, "me").mockResolvedValue(mockUser);
@@ -60,8 +64,7 @@ describe("LoginPage", () => {
     await waitFor(() => {
       expect(meSpy).toHaveBeenCalled();
     });
-    expect(localStorage.getItem("pragatishala.access_token")).toBe("access-token");
-    expect(localStorage.getItem("pragatishala.refresh_token")).toBe("refresh-token");
+    expect(localStorage.length).toBe(0);
   });
 
   it("rejects protocol-relative redirect targets and falls back safely", async () => {
