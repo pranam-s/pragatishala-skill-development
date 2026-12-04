@@ -32,6 +32,7 @@ test.describe("PragatiShala E2E journey & WCAG 2.1 AA compliance", () => {
     // 2. Navigate to Register via keyboard/link and check axe
     await page.getByRole("link", { name: /create your free account/i }).click();
     await expect(page).toHaveTitle("Create your account — PragatiShala");
+    await expect(page.locator("#main-content")).toBeFocused();
     await expect(
       page.getByRole("heading", { level: 1, name: /create your account/i }),
     ).toBeVisible();
@@ -165,6 +166,8 @@ test.describe("PragatiShala E2E journey & WCAG 2.1 AA compliance", () => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto("/assessment");
     await expect(page.getByRole("heading", { level: 1, name: /skill assessment/i })).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("link", { name: /skip to main content/i })).toBeFocused();
     const hasOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth,
     );

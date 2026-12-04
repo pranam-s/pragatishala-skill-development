@@ -13,7 +13,7 @@ All notable changes to PragatiShala are documented here. Format follows [Keep a 
 ### Changed
 
 - Migrated `frontend/vite.config.ts` from deprecated `build.rollupOptions.output.manualChunks` to Vite 8 `build.rolldownOptions.output.codeSplitting`.
-- Replaced `react-router-dom` imports across `frontend/src/` with direct `react-router` v7 imports and updated `frontend/package.json`.
+- Replaced `react-router-dom` imports across `frontend/src/` with direct `react-router` v8 imports and updated `frontend/package.json`.
 - Updated `frontend/` components to use `theme.ts` semantic tokens (`brand.*`, `forest.*`) and shared `EMAIL_PATTERN` validation in `frontend/src/utils/validation.ts`.
 - Raised the `sqlalchemy[asyncio]` floor in `backend/pyproject.toml` to `>=2.1.9` to match `uv.lock` and refreshed the lockfile.
 - Synchronized documentation (`README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `frontend/README.md`, `docs/`, and ADRs) with Python 3.13, Node 26 LTS, Biome 2.6.10, TypeScript 7.0.2, refresh token rotation, full frontend parity, and active CI workflows.

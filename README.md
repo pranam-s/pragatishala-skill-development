@@ -31,7 +31,7 @@ Work deferred to future phases is tracked in [docs/roadmap.md](docs/roadmap.md) 
 | Auth | PyJWT (HS256/384/512, server-side rotation/revocation), Argon2id password hashing |
 | AI | OpenAI-compatible and Anthropic clients, rule-based offline fallback |
 | Backend tooling | uv (lockfile), Ruff, mypy (strict), deptry, vulture, pytest with ≥90% branch coverage |
-| Frontend | React 19, TypeScript 7.0.2, Vite 8, Chakra UI v3 (warm editorial theme), React Router 7 |
+| Frontend | React 19, TypeScript 7.0.2, Vite 8, Chakra UI v3 (warm editorial theme), React Router 8 |
 | Frontend tooling | Node.js 26 LTS, Biome 2.6.10, knip, Vitest + Testing Library, Playwright + axe-core |
 
 ## Getting started

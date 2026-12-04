@@ -1,6 +1,6 @@
 # PragatiShala frontend
 
-React 19, TypeScript 7.0.2, Vite 8, React Router 7 (`react-router`), and Chakra UI v3 single-page app for PragatiShala.
+React 19, TypeScript 7.0.2, Vite 8, React Router 8 (`react-router`), and Chakra UI v3 single-page app for PragatiShala.
 
 ## Development
 
