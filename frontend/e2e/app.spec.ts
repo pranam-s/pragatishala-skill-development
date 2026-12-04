@@ -18,6 +18,7 @@ test.describe("PragatiShala E2E journey & WCAG 2.1 AA compliance", () => {
 
     // 1. Home page & keyboard skip-link verification
     await page.goto("/");
+    await expect(page).toHaveTitle("Home — PragatiShala");
     await expect(page.getByRole("heading", { level: 1, name: "PragatiShala" })).toBeVisible();
     await expect(page.locator("header h1")).toHaveCount(0);
     await expectZeroAxeViolations(page, "HomePage");
@@ -30,6 +31,7 @@ test.describe("PragatiShala E2E journey & WCAG 2.1 AA compliance", () => {
 
     // 2. Navigate to Register via keyboard/link and check axe
     await page.getByRole("link", { name: /create your free account/i }).click();
+    await expect(page).toHaveTitle("Create your account — PragatiShala");
     await expect(
       page.getByRole("heading", { level: 1, name: /create your account/i }),
     ).toBeVisible();
@@ -40,15 +42,22 @@ test.describe("PragatiShala E2E journey & WCAG 2.1 AA compliance", () => {
     await page.getByLabel(/^password/i).fill(password);
     await page.getByLabel(/target role/i).fill("Data Analyst");
     await page.getByLabel(/experience level/i).selectOption("fresher");
+
+    const eventsStreamPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/v1/events") && res.status() === 200,
+    );
     await page.getByRole("button", { name: /create account/i }).click();
 
-    // Lands on /assessment signed in
+    // Lands on /assessment signed in and opens live SSE stream
     await expect(page).toHaveURL(/\/assessment$/);
+    await expect(page).toHaveTitle("Skill assessment — PragatiShala");
     await expect(page.getByText(`Signed in as ${uniqueEmail}`)).toBeVisible();
+    await eventsStreamPromise;
 
     // 3. Profile update
     await page.getByRole("link", { name: /^profile$/i }).click();
     await expect(page).toHaveURL(/\/profile$/);
+    await expect(page).toHaveTitle("Profile — PragatiShala");
     await expect(page.getByRole("heading", { level: 1, name: /your profile/i })).toBeVisible();
     await expectZeroAxeViolations(page, "ProfilePage");
 
@@ -57,27 +66,40 @@ test.describe("PragatiShala E2E journey & WCAG 2.1 AA compliance", () => {
     await page.getByRole("button", { name: /save changes/i }).click();
     await expect(page.getByRole("status")).toContainText(/profile saved/i);
 
-    // 4. Skill assessment + history
+    // 4. Skill assessment invalid validation + valid submission + live SSE banner + history
     await page.getByRole("link", { name: /^assessment$/i }).click();
     await expect(page).toHaveURL(/\/assessment$/);
+    await expect(page).toHaveTitle("Skill assessment — PragatiShala");
     await expect(page.getByRole("heading", { level: 1, name: /skill assessment/i })).toBeVisible();
 
-    await page
-      .getByLabel(/your skills and experience/i)
-      .fill(
-        "I have 2 years of experience building REST APIs in Python and FastAPI, writing pytest test suites, and managing PostgreSQL and Docker.",
-      );
+    const narrativeField = page.getByLabel(/your skills and experience/i);
+    await narrativeField.fill("too short");
+    await page.getByRole("button", { name: /assess my skills/i }).click();
+    await expect(page.getByRole("alert")).toContainText(/at least 20 non-space/i);
+    await expect(narrativeField).toHaveAttribute("aria-invalid", "true");
+
+    await narrativeField.fill(
+      "I have 2 years of experience building REST APIs in Python and FastAPI, writing pytest test suites, and managing PostgreSQL and Docker.",
+    );
+    await expect(narrativeField).not.toHaveAttribute("aria-invalid", "true");
     await page.getByRole("button", { name: /assess my skills/i }).click();
 
     await expect(page.getByRole("heading", { name: /Assessment #\d+ results/i })).toBeVisible();
     await expect(page.getByText(/Engine: offline rule-based/i)).toBeVisible();
     await expect(page.getByRole("heading", { name: /recommended roles/i })).toBeVisible();
     await expect(page.getByRole("group", { name: /saved assessments/i })).toBeVisible();
+
+    // Live SSE ActivityStatus banner updates against the running backend
+    await expect(page.getByText(/Live activity: Skill assessment #\d+ completed/i)).toBeVisible();
+    await page.getByRole("button", { name: /dismiss/i }).click();
+    await expect(page.getByText(/Live activity:/i)).toHaveCount(0);
+
     await expectZeroAxeViolations(page, "SkillAssessment");
 
     // 5. Learning path generation + saved list
     await page.getByRole("link", { name: /^learning path$/i }).click();
     await expect(page).toHaveURL(/\/learning-path$/);
+    await expect(page).toHaveTitle("Learning path — PragatiShala");
     await expect(
       page.getByRole("heading", { level: 1, name: /your learning path/i }),
     ).toBeVisible();
@@ -91,6 +113,7 @@ test.describe("PragatiShala E2E journey & WCAG 2.1 AA compliance", () => {
     // 6. Resume builder (generate + edit)
     await page.getByRole("link", { name: /^resumes$/i }).click();
     await expect(page).toHaveURL(/\/resumes$/);
+    await expect(page).toHaveTitle("Resumes — PragatiShala");
     await expect(page.getByRole("heading", { level: 1, name: /resume builder/i })).toBeVisible();
 
     await page.getByLabel(/resume title/i).fill("Backend Resume");
@@ -111,6 +134,7 @@ test.describe("PragatiShala E2E journey & WCAG 2.1 AA compliance", () => {
     // 7. Market insights (fetch + refresh)
     await page.getByRole("link", { name: /^market$/i }).click();
     await expect(page).toHaveURL(/\/market$/);
+    await expect(page).toHaveTitle("Market insights — PragatiShala");
     await expect(page.getByRole("heading", { level: 1, name: /market insights/i })).toBeVisible();
 
     await page.getByRole("button", { name: /get insights/i }).click();
@@ -132,9 +156,26 @@ test.describe("PragatiShala E2E journey & WCAG 2.1 AA compliance", () => {
     await expect(page.getByText(/Demand:/i)).toBeVisible();
     await expectZeroAxeViolations(page, "MarketInsightsPage");
 
-    // 8. Logout & protected-route state.from redirect preservation
+    // 8. Unknown route (/not-found) & mobile viewport axe + overflow check
+    await page.goto("/not-found");
+    await expect(page).toHaveTitle("Page not found — PragatiShala");
+    await expect(page.getByRole("heading", { level: 1, name: /page not found/i })).toBeVisible();
+    await expectZeroAxeViolations(page, "NotFoundPage");
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/assessment");
+    await expect(page.getByRole("heading", { level: 1, name: /skill assessment/i })).toBeVisible();
+    const hasOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth,
+    );
+    expect(hasOverflow).toBe(false);
+    await expectZeroAxeViolations(page, "SkillAssessment mobile 375x812");
+
+    // 9. Logout & protected-route state.from redirect preservation + invalid login alert
+    await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole("button", { name: /log out/i }).click();
     await expect(page).toHaveURL(/\/login$/);
+    await expect(page).toHaveTitle("Sign in — PragatiShala");
     await expect(page.getByRole("heading", { level: 1, name: /sign in/i })).toBeVisible();
     await expectZeroAxeViolations(page, "LoginPage");
 
@@ -146,6 +187,7 @@ test.describe("PragatiShala E2E journey & WCAG 2.1 AA compliance", () => {
     await page.getByRole("button", { name: /sign in/i }).click();
 
     await expect(page).toHaveURL(/\/resumes$/);
+    await expect(page).toHaveTitle("Resumes — PragatiShala");
     await expect(page.getByRole("heading", { level: 1, name: /resume builder/i })).toBeVisible();
   });
 });
