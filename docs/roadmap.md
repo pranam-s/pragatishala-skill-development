@@ -1,28 +1,15 @@
 # Roadmap
 
-Items are ordered by risk reduction and user value. Work moves into ADRs and [PRD.md](PRD.md) once implementation starts.
+Upcoming work ordered by operational risk and learner value. Architectural shifts move into [PRD.md](PRD.md) and [adr/](adr/) as they are built.
 
-## Phase 3: platform enhancement
+## Platform hardening
 
-1. Security hardening. Password reset and email verification remain open and depend on choosing an email delivery transport. Moving tokens from `localStorage` to `HttpOnly` cookies with same-site CSRF protection will eliminate XSS token exposure, and immediate access-token revocation (short-TTL denylist or session versioning) remains optional beyond refresh-token rotation.
+Token storage sits near the top of the backlog: moving JWTs out of `localStorage` into `HttpOnly` cookies with same-site CSRF protection, followed by email verification and password reset once an email transport is wired. Alongside auth, external production rollouts need Alembic ([ADR 0003](adr/0003-database-migrations.md)) replacing the additive startup runner in `SCHEMA_UPGRADES` ([ADR 0008](adr/0008-startup-schema-upgrades.md)), plus Redis backing for `EventBus` ([ADR 0004](adr/0004-realtime.md)) and `RateLimitMiddleware` ([ADR 0007](adr/0007-rate-limiting.md)) so multi-worker deployments share streams and rate buckets. On verification, wiring `mutmut` 3.x into Linux CI alongside Hypothesis tests and running manual NVDA and VoiceOver passes per release remain open.
 
-2. Database migrations. Introduce Alembic before the first destructive schema change or first production deployment ([ADR 0003](adr/0003-database-migrations.md)), porting existing `SCHEMA_UPGRADES` entries into a stamped baseline revision.
+## Product capabilities
 
-3. Realtime and rate-limit scaling. Place Redis pub/sub behind `EventBus` ([ADR 0004](adr/0004-realtime.md)) and move rate-limit counters to shared Redis storage ([ADR 0007](adr/0007-rate-limiting.md)) before running multiple backend workers.
+On the learner side, open features include comparing assessment history over time with accessible trend tables, generating practice interview prompts from detected skill gaps, and exporting saved resumes to PDF or DOCX. Longer-term items cover job-board matching after source terms-of-service review and localized interface strings for Hindi and regional languages (backend LLM prompts already accept non-English prose).
 
-4. Mutation testing in CI and manual assistive-tech checks. Wire `mutmut` 3.x into the Ubuntu CI workflow (it requires process forking unavailable on native Windows) to evaluate test-suite strength alongside Hypothesis property tests. Pair automated `@axe-core/playwright` E2E gates with periodic manual NVDA or VoiceOver keyboard passes per release.
+## Operations and packaging
 
-## Phase 4: product depth
-
-- Progress tracking: compare assessment history over time and add readiness trend summaries with accessible tabular equivalents.
-- Interview prep: generate targeted practice questions from assessment skill gaps.
-- Job-board integration: match postings against detected skills after a legal and terms-of-service review per source.
-- Multi-language UI: add an i18n framework and Hindi or regional translations for interface strings (AI inputs already accept any language).
-- Resume export: render saved structured resumes to downloadable PDF or DOCX documents.
-- Admin and analytics console: aggregate, privacy-preserving platform usage metrics.
-
-## Operations
-
-- Container packaging: add a Dockerfile and Compose setup for single-command local bring-up.
-- MySQL CI verification: add a MySQL service container job to `.github/workflows/ci.yml` so startup upgrades and queries are tested outside SQLite.
-- Production TLS runbook: expand [deployment.md](deployment.md) with concrete TLS certificate and reverse-proxy rollout templates.
+Packaging and operations still lack a `Dockerfile` and Compose setup, a MySQL CI job exercising startup schema upgrades outside SQLite, and TLS certificate rollout examples in [deployment.md](deployment.md).
