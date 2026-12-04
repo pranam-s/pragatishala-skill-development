@@ -204,25 +204,31 @@ async def test_init_lock_is_scoped_per_event_loop() -> None:
 async def test_mysql_init_db_acquires_and_releases_advisory_lock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    executed_sql: list[str] = []
+    events: list[tuple[int, str]] = []
 
     class _FakeScalarResult:
-        def __init__(self, value: int) -> None:
+        def __init__(self, value: int | None) -> None:
             self._value = value
 
-        def scalar_one(self) -> int:
+        def scalar_one(self) -> int | None:
             return self._value
 
     class _FakeConn:
-        def __init__(self, lock_result: int = 1) -> None:
+        def __init__(
+            self, conn_id: int, lock_result: int | None = 1, *, fail_create: bool = False
+        ) -> None:
+            self._conn_id = conn_id
             self._lock_result = lock_result
+            self._fail_create = fail_create
 
         async def execute(self, stmt: Any) -> _FakeScalarResult:
-            executed_sql.append(str(stmt))
+            events.append((self._conn_id, str(stmt)))
             return _FakeScalarResult(self._lock_result)
 
         async def run_sync(self, fn: Any) -> None:
-            executed_sql.append(f"run_sync:{fn.__name__}")
+            events.append((self._conn_id, f"run_sync:{fn.__name__}"))
+            if self._fail_create and fn.__name__ == "create_all":
+                raise RuntimeError("ddl boom")
 
     class _FakeBegin:
         def __init__(self, conn: _FakeConn) -> None:
@@ -240,24 +246,41 @@ async def test_mysql_init_db_acquires_and_releases_advisory_lock(
     class _FakeEngine:
         dialect = _FakeDialect()
 
-        def __init__(self, lock_result: int = 1) -> None:
+        def __init__(self, lock_result: int | None = 1, *, fail_create: bool = False) -> None:
             self._lock_result = lock_result
+            self._fail_create = fail_create
+            self._next_conn_id = 0
 
         def begin(self) -> _FakeBegin:
-            return _FakeBegin(_FakeConn(self._lock_result))
+            self._next_conn_id += 1
+            return _FakeBegin(
+                _FakeConn(self._next_conn_id, self._lock_result, fail_create=self._fail_create)
+            )
 
     monkeypatch.setattr("app.database.get_engine", lambda: _FakeEngine(1))
     await init_db()
-    assert "SELECT GET_LOCK('pragatishala_init_db', 30)" in executed_sql[0]
-    assert "run_sync:create_all" in executed_sql
-    assert "run_sync:_apply_schema_upgrades" in executed_sql
-    assert "SELECT RELEASE_LOCK('pragatishala_init_db')" in executed_sql[-1]
+    assert events[0] == (1, "SELECT GET_LOCK('pragatishala_init_db', 30)")
+    assert (1, "run_sync:create_all") in events
+    assert (1, "run_sync:_apply_schema_upgrades") in events
+    assert events[-1] == (1, "SELECT RELEASE_LOCK('pragatishala_init_db')")
 
-    executed_sql.clear()
-    monkeypatch.setattr("app.database.get_engine", lambda: _FakeEngine(0))
-    with pytest.raises(RuntimeError, match="advisory lock"):
+    # Lock is still released on the SAME connection if DDL fails.
+    events.clear()
+    monkeypatch.setattr("app.database.get_engine", lambda: _FakeEngine(1, fail_create=True))
+    with pytest.raises(RuntimeError, match="ddl boom"):
         await init_db()
-    assert not any("RELEASE_LOCK" in sql for sql in executed_sql)
+    assert events == [
+        (1, "SELECT GET_LOCK('pragatishala_init_db', 30)"),
+        (1, "run_sync:create_all"),
+        (1, "SELECT RELEASE_LOCK('pragatishala_init_db')"),
+    ]
+
+    for bad_result in (0, None):
+        events.clear()
+        monkeypatch.setattr("app.database.get_engine", lambda r=bad_result: _FakeEngine(r))
+        with pytest.raises(RuntimeError, match="advisory lock"):
+            await init_db()
+        assert not any("RELEASE_LOCK" in sql for _cid, sql in events)
 
 
 async def test_apply_schema_upgrades_tolerates_raced_duplicate_column_and_pk(

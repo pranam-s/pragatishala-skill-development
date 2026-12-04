@@ -768,3 +768,18 @@ def test_rule_based_resume_clamps_paragraphs_and_long_lines() -> None:
     assert len(bounded.experience[0]["summary"]) <= 8000
     assert len(bounded.education[0]["details"]) <= 2000
     assert len(bounded.projects[0]["details"]) <= 4000
+    assert ResumeContent.model_validate(clamped.model_dump()) == clamped
+    assert ResumeContent.model_validate(bounded.model_dump()) == bounded
+
+    extreme = _rule_based_resume(
+        "🚀" * 320,
+        "Software Engineer",
+        ["🐍" * 120] * 55,
+        "\n\n".join("Role\nworked " + ("🚀" * 8000) for _ in range(35)),
+        "\n\n".join("Uni\n" + ("🎓" * 4000) for _ in range(25)),
+        "\n\n".join("worked " + ("✨" * 4000) for _ in range(35)),
+    )
+    assert ResumeContent.model_validate(extreme.model_dump()) == extreme
+    assert len(extreme.experience) == 30
+    assert len(extreme.education) == 20
+    assert len(extreme.projects) == 30

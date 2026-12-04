@@ -87,7 +87,9 @@ class LearningPath(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
-    assessment_id: Mapped[int | None] = mapped_column(ForeignKey("assessments.id"), nullable=True)
+    assessment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("assessments.id", ondelete="SET NULL"), nullable=True
+    )
     target_role: Mapped[str | None] = mapped_column(String(120), nullable=True)
     content: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     engine_used: Mapped[str] = mapped_column(String(40), nullable=False, default="rule_based")

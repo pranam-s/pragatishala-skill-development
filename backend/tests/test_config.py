@@ -85,6 +85,10 @@ def test_distinct_chars_threshold_boundary() -> None:
     settings = Settings(jwt_secret_key=twelve)
     assert isinstance(settings.jwt_secret_key, SecretStr)
 
+    exact_32 = ("0123456789ab" * 2) + "01234567"
+    assert len(exact_32.encode()) == 32
+    assert isinstance(Settings(jwt_secret_key=exact_32).jwt_secret_key, SecretStr)
+
 
 @pytest.mark.parametrize(
     "weak",

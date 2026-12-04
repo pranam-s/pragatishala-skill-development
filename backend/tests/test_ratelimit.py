@@ -1,5 +1,7 @@
 """Tests for the in-process rate limiting middleware."""
 
+from types import SimpleNamespace
+
 import pytest
 from app.config import Settings, get_settings
 from app.main import app
@@ -7,6 +9,7 @@ from app.ratelimit import (
     AUTH_BUCKET,
     GENERATION_BUCKET,
     SlidingWindowLimiter,
+    blocked_retry_after,
     bucket_for,
 )
 from pydantic import ValidationError
@@ -131,6 +134,28 @@ def test_limiter_refund_removes_specific_hit_under_interleaving() -> None:
     # Missing hit is a safe no-op.
     limiter.refund("key", 9999.0)
     assert list(limiter._hits["key"]) == [hit_b]
+
+
+def test_blocked_retry_after_handles_missing_and_non_int_state() -> None:
+    assert blocked_retry_after(SimpleNamespace(state=SimpleNamespace())) is None  # type: ignore[arg-type]
+    assert (
+        blocked_retry_after(
+            SimpleNamespace(state=SimpleNamespace(_rate_limit_blocked_retry_after=None))  # type: ignore[arg-type]
+        )
+        is None
+    )
+    assert (
+        blocked_retry_after(
+            SimpleNamespace(state=SimpleNamespace(_rate_limit_blocked_retry_after=True))  # type: ignore[arg-type]
+        )
+        is None
+    )
+    assert (
+        blocked_retry_after(
+            SimpleNamespace(state=SimpleNamespace(_rate_limit_blocked_retry_after=42))  # type: ignore[arg-type]
+        )
+        == 42
+    )
 
 
 # --- 3xx redirects must not consume the bucket -------------------------------

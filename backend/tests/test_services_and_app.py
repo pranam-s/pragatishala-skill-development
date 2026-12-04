@@ -18,6 +18,7 @@ from app.models import Assessment, LearningPath, MarketReport, Resume, User
 from app.schemas import (
     AssessmentCreate,
     AssessmentResult,
+    LearningPathCreate,
     MarketInsights,
     RegisterRequest,
     ResumeGenerateRequest,
@@ -30,6 +31,7 @@ from app.services import (
     _aware,
     apply_profile_update,
     authenticate_user,
+    generate_learning_path,
     generate_resume,
     get_market_insights,
     list_assessments,
@@ -378,6 +380,57 @@ async def test_list_queries_cap_results_at_100(initialized_db: None) -> None:
         assert len(await list_learning_paths(session, user.id, limit=500)) == 100
         assert len(await list_resumes(session, user.id, limit=500)) == 100
         assert len(await list_assessments(session, user.id, limit=3)) == 3
+        assert len(await list_assessments(session, user.id, limit=0)) == 1
+        assert len(await list_learning_paths(session, user.id, limit=-5)) == 1
+        assert len(await list_resumes(session, user.id, limit=0)) == 1
+
+
+async def test_generate_learning_path_breaks_timestamp_ties_by_id_desc(
+    initialized_db: None,
+) -> None:
+    del initialized_db
+    factory = get_session_factory()
+    bus = EventBus()
+    engine = SkillEngine(None)
+    same_ts = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
+    async with factory() as session:
+        user = User(email="tie@example.com", hashed_password="h")
+        session.add(user)
+        await session.flush()
+        first = Assessment(
+            user_id=user.id,
+            input_text="Python and SQL",
+            result=AssessmentResult(
+                summary="s1",
+                skills=[],
+                strengths=[],
+                gaps=["Python"],
+                recommended_roles=["Data Analyst"],
+                readiness_score=10,
+            ).model_dump(),
+            created_at=same_ts,
+        )
+        second = Assessment(
+            user_id=user.id,
+            input_text="Docker and Kubernetes",
+            result=AssessmentResult(
+                summary="s2",
+                skills=[],
+                strengths=[],
+                gaps=["Terraform"],
+                recommended_roles=["DevOps Engineer"],
+                readiness_score=20,
+            ).model_dump(),
+            created_at=same_ts,
+        )
+        session.add_all([first, second])
+        await session.commit()
+        assert second.id > first.id
+
+        path = await generate_learning_path(
+            session, bus, engine, user, LearningPathCreate(target_role="DevOps Engineer")
+        )
+        assert path.assessment_id == second.id
 
 
 async def test_deleting_user_cascades_owned_records(initialized_db: None) -> None:
@@ -391,14 +444,20 @@ async def test_deleting_user_cascades_owned_records(initialized_db: None) -> Non
         await session.commit()
         await session.refresh(user)
 
-        await run_assessment(
+        assessment = await run_assessment(
             session,
             bus,
             engine,
             user,
             AssessmentCreate(input_text="I have 3 years of experience with Python and SQL."),
         )
-        session.add(LearningPath(user_id=user.id, target_role="Data Analyst"))
+        await generate_learning_path(
+            session,
+            bus,
+            engine,
+            user,
+            LearningPathCreate(assessment_id=assessment.id, target_role="Data Analyst"),
+        )
         await generate_resume(
             session, bus, engine, user, ResumeGenerateRequest(target_role="Data Analyst")
         )

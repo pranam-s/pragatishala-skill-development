@@ -218,7 +218,9 @@ def refund_current_request(request: Request) -> None:
 def blocked_retry_after(request: Request) -> int | None:
     """Return deferred Retry-After seconds when middleware let a cache probe pass."""
     retry_after = getattr(request.state, "_rate_limit_blocked_retry_after", None)
-    return retry_after if isinstance(retry_after, int) else None
+    if isinstance(retry_after, int) and not isinstance(retry_after, bool):
+        return retry_after
+    return None
 
 
 def _reject(retry_after: int) -> ASGIApp:
