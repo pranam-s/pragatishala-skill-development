@@ -53,6 +53,10 @@ class EventBusProtocol(Protocol):
         """Publish *event* to subscribers of *user_id*."""
         ...
 
+    async def ensure_subscribed(self, user_id: int) -> None:
+        """Ensure any active subscription for *user_id* is ready to receive events."""
+        ...
+
     async def start(self) -> None:
         """Start background resources needed by the bus."""
         ...
@@ -123,6 +127,9 @@ class EventBus:
         stamped = {**event, "seq": sequence}
         _deliver_to_queues(queues, user_id, stamped)
 
+    async def ensure_subscribed(self, user_id: int) -> None:
+        """No-op readiness hook matching :class:`EventBusProtocol`."""
+
     async def start(self) -> None:
         """No-op startup hook matching :class:`EventBusProtocol`."""
 
@@ -192,13 +199,22 @@ class RedisEventBus:
     def _trigger_channel_sync(self) -> None:
         if self._closed:
             return
+        if self._listener_task is None or self._listener_task.done():
+            return
+        if not self._subscribers and self._pubsub is None and not self._subscribed_channels:
+            return
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
+        if loop.is_closed():
+            return
         if self._wake_event is not None:
             self._wake_event.set()
-        task = loop.create_task(self._sync_channels())
+        try:
+            task = loop.create_task(self._sync_channels())
+        except RuntimeError:
+            return
         self._pending_tasks.add(task)
         task.add_done_callback(self._pending_tasks.discard)
 
@@ -225,8 +241,21 @@ class RedisEventBus:
             del self._subscribers[user_id]
             self._trigger_channel_sync()
 
+    async def ensure_subscribed(self, user_id: int) -> None:
+        """Wait for a pending Redis channel subscription for *user_id* to register."""
+        if (
+            self._closed
+            or user_id not in self._subscribers
+            or self._listener_task is None
+            or self._listener_task.done()
+        ):
+            return
+        if self._channel_name(user_id) not in self._subscribed_channels:
+            await self._sync_channels()
+
     async def publish(self, user_id: int, event: dict[str, Any]) -> None:
         """Allocate a Redis sequence number and publish *event* to the user's channel."""
+        await self.ensure_subscribed(user_id)
         seq_key = self._seq_key(user_id)
         channel = self._channel_name(user_id)
         try:
@@ -330,8 +359,9 @@ class RedisEventBus:
                     "Redis pub/sub listener error; reconnecting in %.2fs: %s", backoff, exc
                 )
                 await self._reset_pubsub()
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, self._max_backoff)
+                if not self._closed:
+                    await asyncio.sleep(backoff)
+                    backoff = min(backoff * 2, self._max_backoff)
                 continue
             except RuntimeError:
                 await self._reset_pubsub()

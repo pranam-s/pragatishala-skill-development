@@ -12,13 +12,15 @@ import redis.asyncio as aioredis
 from app.ai.engine import SkillEngine
 from app.config import get_settings
 from app.deps import get_event_bus
-from app.events import RedisEventBus, TooManySubscribersError
+from app.events import MAX_SUBSCRIBERS_PER_USER, RedisEventBus, TooManySubscribersError
 from app.main import app
 from app.ratelimit import (
     AUTH_BUCKET,
     RateLimitMiddleware,
     RedisSlidingWindowLimiter,
+    SlidingWindowLimiter,
 )
+from app.routers.events import _EventStream, stream_events
 from redis.exceptions import ConnectionError as RedisConnectionError
 from starlette.requests import Request
 
@@ -43,7 +45,7 @@ class _FakePubSub:
         self._queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self.closed = False
 
-    async def subscribe(self, *channels: str) -> None:
+    async def subscribe(self, *channels: str, **_kwargs: Any) -> None:
         await asyncio.sleep(0)
         if self._broker.fail_subscribe_remaining > 0:
             self._broker.fail_subscribe_remaining -= 1
@@ -51,6 +53,15 @@ class _FakePubSub:
         for channel in channels:
             self._channels.add(channel)
             self._broker.channels.setdefault(channel, set()).add(self)
+            raw_channel: str | bytes = channel.encode("utf-8") if self._decode_bytes else channel
+            self._queue.put_nowait(
+                {
+                    "type": "subscribe",
+                    "pattern": None,
+                    "channel": raw_channel,
+                    "data": len(self._channels),
+                }
+            )
 
     async def unsubscribe(self, *channels: str) -> None:
         await asyncio.sleep(0)
@@ -62,27 +73,46 @@ class _FakePubSub:
                 subs.discard(self)
                 if not subs:
                     del self._broker.channels[channel]
+            raw_channel: str | bytes = channel.encode("utf-8") if self._decode_bytes else channel
+            self._queue.put_nowait(
+                {
+                    "type": "unsubscribe",
+                    "pattern": None,
+                    "channel": raw_channel,
+                    "data": len(self._channels),
+                }
+            )
 
     def push_message(self, channel: str, data: str) -> None:
         raw_channel: str | bytes = channel.encode("utf-8") if self._decode_bytes else channel
         raw_data: str | bytes = data.encode("utf-8") if self._decode_bytes else data
-        self._queue.put_nowait({"type": "message", "channel": raw_channel, "data": raw_data})
+        self._queue.put_nowait(
+            {"type": "message", "pattern": None, "channel": raw_channel, "data": raw_data}
+        )
 
     async def get_message(
         self,
         ignore_subscribe_messages: bool = False,
         timeout: float | None = 0.0,  # noqa: ASYNC109 - matches PubSub.get_message
     ) -> dict[str, Any] | None:
-        del ignore_subscribe_messages
         if not self._channels:
             raise RuntimeError("pubsub connection not set: no channels subscribed")
         if self._broker.fail_get_message_remaining > 0:
             self._broker.fail_get_message_remaining -= 1
             raise RedisConnectionError("connection reset")
-        try:
-            return await asyncio.wait_for(self._queue.get(), timeout=timeout)
-        except TimeoutError:
-            return None
+        while True:
+            try:
+                msg = await asyncio.wait_for(self._queue.get(), timeout=timeout)
+            except TimeoutError:
+                return None
+            if ignore_subscribe_messages and msg.get("type") in {
+                "subscribe",
+                "unsubscribe",
+                "psubscribe",
+                "punsubscribe",
+            }:
+                continue
+            return msg
 
     async def aclose(self) -> None:
         await self.unsubscribe()
@@ -136,20 +166,29 @@ class _FakeAsyncRedis:
         self._bytes_pubsub = bytes_pubsub
         self.closed = False
 
-    async def incr(self, key: str) -> int:
+    async def incr(self, name: str, amount: int = 1) -> int:
         await asyncio.sleep(0)
         if self.broker.fail_incr:
             raise RedisConnectionError("incr failed")
-        val = self.broker.counters.get(key, 0) + 1
-        self.broker.counters[key] = val
+        val = self.broker.counters.get(name, 0) + amount
+        self.broker.counters[name] = val
         return val
 
-    async def expire(self, key: str, seconds: int) -> bool:
+    async def expire(
+        self,
+        name: str,
+        time: int,
+        nx: bool = False,
+        xx: bool = False,
+        gt: bool = False,
+        lt: bool = False,
+    ) -> bool:
+        del nx, xx, gt, lt
         await asyncio.sleep(0)
-        self.broker.expiries[key] = seconds
+        self.broker.expiries[name] = time
         return True
 
-    async def publish(self, channel: str, message: str) -> int:
+    async def publish(self, channel: str, message: str, **_kwargs: Any) -> int:
         await asyncio.sleep(0)
         if self.broker.fail_publish:
             raise RedisConnectionError("publish failed")
@@ -158,44 +197,53 @@ class _FakeAsyncRedis:
             sub.push_message(channel, message)
         return len(subs)
 
-    def pubsub(self) -> _FakePubSub:
+    def pubsub(self, **_kwargs: Any) -> _FakePubSub:
         return _FakePubSub(self.broker, decode_bytes=self._bytes_pubsub)
 
-    def register_script(self, script: str) -> Any:
+    async def eval(self, script: str, numkeys: int, *keys_and_args: Any) -> list[int]:
         del script
+        await asyncio.sleep(0)
+        keys = keys_and_args[:numkeys]
+        args = keys_and_args[numkeys:]
+        assert keys and args
+        return self.broker.run_rate_limit_script(
+            str(keys[0]),
+            int(args[0]),
+            int(args[1]),
+            int(args[2]),
+            int(args[3]),
+            str(args[4]),
+        )
 
+    def register_script(self, script: str) -> Any:
         async def _execute(
             keys: list[str] | None = None,
             args: list[Any] | None = None,
+            client: Any = None,
         ) -> list[int]:
-            await asyncio.sleep(0)
-            assert keys and args
-            return self.broker.run_rate_limit_script(
-                keys[0],
-                int(args[0]),
-                int(args[1]),
-                int(args[2]),
-                int(args[3]),
-                str(args[4]),
-            )
+            del client
+            key_list = keys or []
+            arg_list = args or []
+            return await self.eval(script, len(key_list), *key_list, *arg_list)
 
         return _execute
 
-    async def zrem(self, key: str, *members: str) -> int:
+    async def zrem(self, name: str, *values: str) -> int:
         await asyncio.sleep(0)
         if self.broker.fail_zrem:
             raise RedisConnectionError("zrem failed")
-        bucket = self.broker.zsets.get(key)
+        bucket = self.broker.zsets.get(name)
         if not bucket:
             return 0
         removed = 0
-        for member in members:
+        for member in values:
             if member in bucket:
                 del bucket[member]
                 removed += 1
         return removed
 
-    async def aclose(self) -> None:
+    async def aclose(self, close_connection_pool: bool | None = None) -> None:
+        del close_connection_pool
         self.closed = True
 
 
@@ -538,4 +586,84 @@ async def test_lifespan_wires_redis_bus_and_limiters_end_to_end(
     assert fake_client.closed
     assert not hasattr(app.state, "redis_client")
     assert not hasattr(app.state, "event_bus")
-    assert isinstance(app.state.rate_limiter, SimpleNamespace) is False
+    assert isinstance(app.state.rate_limiter, SlidingWindowLimiter)
+    assert isinstance(app.state.refresh_limiter, SlidingWindowLimiter)
+
+
+async def test_redis_event_bus_immediate_publish_does_not_drop_first_message() -> None:
+    broker = _FakeRedisBroker()
+    bus = RedisEventBus(_FakeAsyncRedis(broker), key_prefix="ps")  # type: ignore[arg-type]
+    await bus.start()
+    try:
+        queue = bus.subscribe(77)
+        # Publish immediately without awaiting a background poll: ensure_subscribed
+        # completes pubsub.subscribe before Redis PUBLISH runs.
+        await bus.publish(77, {"type": "instant", "message": "hello"})
+        event = await asyncio.wait_for(queue.get(), timeout=1.0)
+        assert event == {"type": "instant", "message": "hello", "seq": 1}
+    finally:
+        await bus.aclose()
+
+
+async def test_redis_event_bus_stream_events_and_finalize_cleanup() -> None:
+    broker = _FakeRedisBroker()
+    bus = RedisEventBus(
+        _FakeAsyncRedis(broker),  # type: ignore[arg-type]
+        key_prefix="ps",
+        max_subscribers_per_user=MAX_SUBSCRIBERS_PER_USER,
+    )
+    await bus.start()
+    try:
+        user = SimpleNamespace(id=99)
+        resp = await stream_events(user, bus)  # type: ignore[arg-type]
+        assert "ps:events:ch:99" in broker.channels
+        stream = resp.body_iterator
+        assert isinstance(stream, _EventStream)
+        assert await asyncio.wait_for(anext(stream), timeout=1.0) == ": connected\n\n"
+
+        await bus.publish(99, {"type": "assessment.completed", "message": "done"})
+        frame = await asyncio.wait_for(anext(stream), timeout=1.0)
+        assert frame.startswith("id: 1\nevent: assessment.completed\ndata: ")
+
+        await stream.aclose()
+        await _wait_until(lambda: "ps:events:ch:99" not in broker.channels)
+    finally:
+        await bus.aclose()
+        # Finalizing/unsubscribing after aclose() is a safe no-op without RuntimeError.
+        bus.unsubscribe(99, asyncio.Queue())
+
+
+async def test_redis_event_bus_aclose_cancels_inflight_pending_tasks() -> None:
+    broker = _FakeRedisBroker()
+    bus = RedisEventBus(_FakeAsyncRedis(broker), key_prefix="ps")  # type: ignore[arg-type]
+    await bus.start()
+    q = bus.subscribe(15)
+    assert len(bus._pending_tasks) >= 1
+    await bus.aclose()
+    assert not bus._pending_tasks
+    assert 15 not in bus._subscribers
+    del q
+
+
+async def test_lifespan_restores_limiters_on_startup_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    broker = _FakeRedisBroker()
+    fake_client = _FakeAsyncRedis(broker)
+    monkeypatch.setenv("PRAGATISHALA_REDIS_URL", "redis://:secret@127.0.0.1:6379/0")
+    get_settings.cache_clear()
+    monkeypatch.setattr(aioredis, "from_url", lambda url, **_kw: fake_client)
+
+    async def boom() -> None:
+        raise RuntimeError("db init failed")
+
+    monkeypatch.setattr("app.main.init_db", boom)
+    with pytest.raises(RuntimeError, match="db init failed"):
+        async with app.router.lifespan_context(app):
+            pass
+
+    assert fake_client.closed
+    assert isinstance(app.state.rate_limiter, SlidingWindowLimiter)
+    assert isinstance(app.state.refresh_limiter, SlidingWindowLimiter)
+    assert not hasattr(app.state, "redis_client")
+    assert not hasattr(app.state, "event_bus")

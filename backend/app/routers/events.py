@@ -89,6 +89,7 @@ async def stream_events(current_user: CurrentUserStateless, bus: BusDep) -> Stre
 
     stream = _EventStream(bus, current_user.id, queue, keepalive)
     try:
+        await bus.ensure_subscribed(current_user.id)
         return StreamingResponse(
             stream,
             media_type="text/event-stream",

@@ -60,7 +60,7 @@ local count = redis.call('ZCARD', KEYS[1])
 local limit = tonumber(ARGV[3])
 if count >= limit then
     local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
-    local oldest_ms = tonumber(oldest[2])
+    local oldest_ms = #oldest >= 2 and tonumber(oldest[2]) or tonumber(ARGV[2])
     return {0, oldest_ms}
 end
 redis.call('ZADD', KEYS[1], tonumber(ARGV[2]), ARGV[5])
