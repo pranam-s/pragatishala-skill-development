@@ -8,8 +8,8 @@ Every user flow is built to be keyboard-operable and screen-reader friendly, usi
 
 All backend and frontend quality gates pass on this revision:
 
-- Backend: 343 pytest tests passed with 98.84% line and branch coverage on `app`, plus clean runs from Ruff, strict mypy, deptry, and vulture.
-- Frontend: 66 Vitest tests passed, plus clean runs from Biome, `tsc -b --noEmit`, knip, Vite production build, and Playwright with `@axe-core/playwright`.
+- Backend: 376 pytest tests passed with 98.73% line and branch coverage on `app`, plus clean runs from Ruff, strict mypy, deptry, and vulture.
+- Frontend: 80 Vitest tests passed, plus clean runs from Biome, `tsc -b --noEmit`, knip, Vite production build, and Playwright with `@axe-core/playwright`.
 
 Features working end-to-end across the API and React SPA:
 
@@ -31,7 +31,7 @@ Work deferred to future phases is tracked in [docs/roadmap.md](docs/roadmap.md) 
 | Auth | PyJWT (HS256/384/512, server-side rotation/revocation), Argon2id password hashing |
 | AI | OpenAI-compatible and Anthropic clients, rule-based offline fallback |
 | Backend tooling | uv (lockfile), Ruff, mypy (strict), deptry, vulture, pytest with ≥90% branch coverage |
-| Frontend | React 19, TypeScript 7.0.2, Vite 8, Chakra UI v3 (warm editorial theme), React Router 7 |
+| Frontend | React 19, TypeScript 7.0.2, Vite 8, Chakra UI v3 (warm editorial theme), React Router 8 |
 | Frontend tooling | Node.js 26 LTS, Biome 2.6.10, knip, Vitest + Testing Library, Playwright + axe-core |
 
 ## Getting started
@@ -139,7 +139,7 @@ frontend/
     api/         # typed fetch client with refresh retry and schema types
     auth/        # AuthContext session bootstrap, login, register, logout
     components/  # pages, Navbar, ActivityStatus, EngineBadge, Footer, RouteTitle
-    utils/       # date/key formatting and safe redirect helpers
+    utils/       # date/key formatting, validation patterns, and safe redirect helpers
     theme.ts     # warm editorial Chakra UI v3 system tokens
   e2e/           # Playwright E2E and @axe-core/playwright WCAG 2.1 AA tests
 docs/            # PRD, design, architecture, ADRs, style guide, limitations, roadmap, screenshots

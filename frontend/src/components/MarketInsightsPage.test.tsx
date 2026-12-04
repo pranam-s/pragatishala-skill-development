@@ -45,7 +45,11 @@ describe("MarketInsightsPage", () => {
     await user.click(screen.getByRole("button", { name: /get insights/i }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/at least 2 characters/i);
+    expect(roleInput).toHaveAttribute("aria-invalid", "true");
     expect(marketSpy).not.toHaveBeenCalled();
+
+    await user.type(roleInput, "nalyst");
+    expect(roleInput).not.toHaveAttribute("aria-invalid", "true");
   });
 
   it("loads cached insights and triggers refresh=true on Refresh analysis", async () => {
@@ -93,5 +97,44 @@ describe("MarketInsightsPage", () => {
     await user.click(screen.getByRole("button", { name: /refresh analysis/i }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/refresh budget exhausted/i);
+  });
+
+  it("separates fetching vs refreshing busy indicators and omits empty section lists", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "me").mockResolvedValue(mockUser);
+
+    let resolveRefresh!: (value: MarketInsightsRead) => void;
+    vi.spyOn(api, "getMarketInsights").mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+
+    renderWithProviders(<MarketInsightsPage />, { route: "/market", withUser: true });
+    const roleInput = await screen.findByLabelText(/target role/i);
+    await waitFor(() => expect(roleInput).toHaveValue("Data Analyst"));
+
+    await user.click(screen.getByRole("button", { name: /refresh analysis/i }));
+    expect(screen.getByRole("button", { name: /refreshing/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /get insights/i })).toBeDisabled();
+
+    resolveRefresh({
+      ...sampleInsights,
+      cached: false,
+      insights: {
+        ...sampleInsights.insights,
+        top_skills: [],
+        trending_skills: [],
+        typical_employers: [],
+        recommended_certifications: [],
+        advice: [],
+      },
+    });
+
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Data Analyst" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
   });
 });
