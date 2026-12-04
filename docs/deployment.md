@@ -1,14 +1,25 @@
 # Deployment guide
 
-This guide describes what a production or staging deployment of PragatiShala needs beyond `uv run uvicorn app.main:app`. Because the SSE `EventBus` and sliding-window rate limiter store state in memory, the backend runs as a single process behind a reverse proxy ([ADR 0004](adr/0004-realtime.md), [ADR 0007](adr/0007-rate-limiting.md)).
+This guide describes what a production or staging deployment of PragatiShala needs beyond `uv run uvicorn app.main:app`. Without Redis configured, the SSE `EventBus` and `SlidingWindowLimiter` store state in process memory and require a single worker. Setting `PRAGATISHALA_REDIS_URL` switches both to Redis-backed multi-worker implementations ([ADR 0004](adr/0004-realtime.md), [ADR 0007](adr/0007-rate-limiting.md)).
 
-## 1. Run one worker behind a reverse proxy
+## 1. Choose single-worker or Redis multi-worker mode
+
+For single-process deployments without Redis:
 
 ```bash
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
 
-Do not increase `--workers`. Multiple workers create separate rate-limit buckets and isolated SSE subscriber maps, which breaks both features until state moves to Redis.
+Do not raise `--workers` above `1` when `PRAGATISHALA_REDIS_URL` is unset, because separate worker processes would keep isolated rate-limit buckets and local-only SSE subscriber maps.
+
+To scale horizontally across multiple workers, point `PRAGATISHALA_REDIS_URL` at a shared Redis instance (`redis://` or `rediss://`) and optionally set `PRAGATISHALA_REDIS_KEY_PREFIX` (default `pragatishala`):
+
+```bash
+PRAGATISHALA_REDIS_URL=redis://127.0.0.1:6379/0 \
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 4
+```
+
+With Redis enabled, all workers share auth, generation, and market-refresh sliding windows (`RedisSlidingWindowLimiter`) and forward SSE events across worker boundaries over Redis pub/sub (`RedisEventBus`). Note that the `MAX_SUBSCRIBERS_PER_USER = 5` SSE cap remains per worker process.
 
 ## 2. Forward the real client IP
 
@@ -59,6 +70,8 @@ The SSE route (`GET /api/v1/events`) is excluded from request rate limiting (whi
 Generate the JWT signing key with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Startup validation rejects placeholder substrings and degenerate keys, acting as a configuration guardrail rather than a strength meter.
 
 Point `PRAGATISHALA_DATABASE_URL` at MySQL (`mysql+aiomysql://...`) for production. SQLite with WAL mode is intended for local development and testing, and the MySQL path is not yet exercised in CI (see [limitations](limitations.md)).
+
+For multi-worker deployments, set `PRAGATISHALA_REDIS_URL` (`redis://...` or `rediss://...`). Leave it unset for single-worker in-process operation. Use `PRAGATISHALA_REDIS_KEY_PREFIX` (default `pragatishala`) when sharing one Redis instance across environments.
 
 Set `PRAGATISHALA_CORS_ORIGINS` to the exact frontend origin or origins. For HTTPS deployments, enable `PRAGATISHALA_COOKIE_SECURE=true` (required whenever `PRAGATISHALA_COOKIE_SAMESITE=none`). For outbound verification and password-reset links, configure `PRAGATISHALA_EMAIL_PROVIDER=smtp`, `PRAGATISHALA_SMTP_HOST`, credentials, and `PRAGATISHALA_FRONTEND_BASE_URL` (and set `PRAGATISHALA_REQUIRE_EMAIL_VERIFICATION=true` if unverified logins should be blocked).
 
