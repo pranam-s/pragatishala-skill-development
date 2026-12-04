@@ -183,3 +183,12 @@ def test_get_settings_caches(monkeypatch: pytest.MonkeyPatch) -> None:
     first = get_settings()
     assert get_settings() is first
     get_settings.cache_clear()
+
+
+def test_cookie_samesite_none_requires_secure() -> None:
+    with pytest.raises(ValidationError, match="cookie_secure must be True"):
+        Settings(**VALID, cookie_samesite="none", cookie_secure=False)
+
+    settings = Settings(**VALID, cookie_samesite="none", cookie_secure=True)
+    assert settings.cookie_samesite == "none"
+    assert settings.cookie_secure is True

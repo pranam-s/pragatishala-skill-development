@@ -69,7 +69,7 @@ The Vite dev server proxies `/api/*` requests to `http://127.0.0.1:8000`. For se
 | `PRAGATISHALA_CORS_ORIGINS` | Allowed frontend origins for browser builds | Dev origins |
 | `PRAGATISHALA_DEBUG` | Exposes `/api/docs`, `/api/openapi.json`, and detailed `/healthz` | `false` |
 
-Rate-limit defaults, token lifetimes, and hourly market-refresh caps live in `backend/.env.example`.
+Cookie, CSRF, SMTP email, rate-limit, token-lifetime, and hourly market-refresh settings live in `backend/.env.example`.
 
 ## Accessibility
 

@@ -273,7 +273,8 @@ describe("api client", () => {
     ]);
   });
 
-  it("parses CRLF SSE framing, refreshes on 401, and suppresses abort errors", async () => {
+  it("parses CRLF SSE framing, refreshes on 401 with X-CSRF-Token, and suppresses abort errors", async () => {
+    mockCsrfCookie("csrf-sse-tok");
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       start(controller) {
@@ -286,7 +287,7 @@ describe("api client", () => {
       },
     });
     let eventsCalls = 0;
-    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const url = String(input);
       if (url.endsWith("/auth/refresh")) {
         return jsonBody({
@@ -309,6 +310,9 @@ describe("api client", () => {
     const onError = vi.fn();
     await api.subscribeEvents({ onEvent: (e) => events.push(e), onError });
 
+    const refreshCall = fetchSpy.mock.calls.find(([u]) => String(u).endsWith("/auth/refresh"));
+    expect(refreshCall?.[1]?.credentials).toBe("include");
+    expect(new Headers(refreshCall?.[1]?.headers).get("X-CSRF-Token")).toBe("csrf-sse-tok");
     expect(events).toEqual([
       {
         type: "resume.completed",
@@ -428,5 +432,71 @@ describe("api client error paths", () => {
     expect(onHardError.mock.calls[0][0]).toMatchObject({ name: "ApiError", status: 401 });
     expect(cleared).toHaveBeenCalledTimes(1);
     unsub();
+  });
+
+  it("recovers missing CSRF token via /auth/csrf for mutations and refresh, without retrying non-CSRF 403s", async () => {
+    let patchCalls = 0;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/auth/csrf")) {
+        return jsonBody({ csrf_token: "recovered-csrf-1" });
+      }
+      if (url.endsWith("/users/me")) {
+        patchCalls += 1;
+        if (patchCalls === 1) {
+          return jsonBody({ detail: "missing or invalid CSRF token" }, 403);
+        }
+        return jsonBody({ ...mockUserBody, full_name: "Recovered" });
+      }
+      return jsonBody({ detail: "unexpected" }, 500);
+    });
+
+    const updated = await api.updateProfile({ full_name: "Recovered" });
+    expect(updated.full_name).toBe("Recovered");
+    expect(patchCalls).toBe(2);
+    const secondPatch = fetchSpy.mock.calls[2];
+    expect(new Headers(secondPatch?.[1]?.headers).get("X-CSRF-Token")).toBe("recovered-csrf-1");
+
+    // Refresh also recovers when CSRF cookie is missing.
+    let refreshCalls = 0;
+    let meCalls = 0;
+    const refreshSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/auth/csrf")) {
+        return jsonBody({ csrf_token: "recovered-csrf-2" });
+      }
+      if (url.endsWith("/auth/refresh")) {
+        refreshCalls += 1;
+        if (refreshCalls === 1) {
+          return jsonBody({ detail: "missing or invalid CSRF token" }, 403);
+        }
+        return jsonBody({
+          token_type: "bearer",
+          access_token: "a",
+          refresh_token: "r",
+          expires_in: 60,
+        });
+      }
+      meCalls += 1;
+      return meCalls === 1 ? jsonBody({ detail: "expired" }, 401) : jsonBody(mockUserBody);
+    });
+
+    await expect(api.me()).resolves.toMatchObject({ id: 1 });
+    expect(refreshCalls).toBe(2);
+    const secondRefresh = refreshSpy.mock.calls.filter(([u]) =>
+      String(u).endsWith("/auth/refresh"),
+    )[1];
+    expect(new Headers(secondRefresh?.[1]?.headers).get("X-CSRF-Token")).toBe("recovered-csrf-2");
+
+    // Non-CSRF 403 (such as unverified login) must not trigger /auth/csrf.
+    const loginSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(() => jsonBody({ detail: "email address is not verified" }, 403));
+    loginSpy.mockClear();
+    await expect(api.login("u@example.com", "secret-pass")).rejects.toMatchObject({
+      status: 403,
+      message: "email address is not verified",
+    });
+    expect(loginSpy).toHaveBeenCalledTimes(1);
   });
 });

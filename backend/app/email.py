@@ -17,6 +17,14 @@ def _sanitize_log(value: str) -> str:
     return value.replace("\r", "").replace("\n", "")
 
 
+def _reject_crlf(value: str, field_name: str) -> str:
+    """Reject CR/LF characters to prevent SMTP email header injection."""
+    if "\r" in value or "\n" in value:
+        msg = f"{field_name} must not contain CR or LF characters"
+        raise ValueError(msg)
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class EmailMessage:
     """Plain-text email message payload."""
@@ -93,9 +101,9 @@ class SmtpEmailSender:
 
     def _send_sync(self, message: EmailMessage) -> None:
         mime = StdlibEmailMessage()
-        mime["From"] = self.from_email
-        mime["To"] = message.to_email
-        mime["Subject"] = message.subject
+        mime["From"] = _reject_crlf(self.from_email, "from_email")
+        mime["To"] = _reject_crlf(message.to_email, "to_email")
+        mime["Subject"] = _reject_crlf(message.subject, "subject")
         mime.set_content(message.body_text)
 
         if self.use_tls and self.port == 465:

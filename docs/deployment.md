@@ -31,10 +31,14 @@ Add proxy-level rate limiting and SSE-safe proxy timeouts in front of the app (n
 limit_req_zone $binary_remote_addr zone=auth:10m rate=10r/m;
 limit_req_zone $binary_remote_addr zone=generation:10m rate=15r/m;
 
-location = /api/v1/auth/login      { limit_req zone=auth burst=5;  proxy_pass http://127.0.0.1:8000; }
-location = /api/v1/auth/register   { limit_req zone=auth burst=5;  proxy_pass http://127.0.0.1:8000; }
-location = /api/v1/auth/refresh    { limit_req zone=auth burst=5;  proxy_pass http://127.0.0.1:8000; }
-location = /api/v1/auth/logout     { limit_req zone=auth burst=5;  proxy_pass http://127.0.0.1:8000; }
+location = /api/v1/auth/login                { limit_req zone=auth burst=5;  proxy_pass http://127.0.0.1:8000; }
+location = /api/v1/auth/register             { limit_req zone=auth burst=5;  proxy_pass http://127.0.0.1:8000; }
+location = /api/v1/auth/refresh              { limit_req zone=auth burst=5;  proxy_pass http://127.0.0.1:8000; }
+location = /api/v1/auth/logout               { limit_req zone=auth burst=5;  proxy_pass http://127.0.0.1:8000; }
+location = /api/v1/auth/verify-email/request { limit_req zone=auth burst=5;  proxy_pass http://127.0.0.1:8000; }
+location = /api/v1/auth/verify-email         { limit_req zone=auth burst=5;  proxy_pass http://127.0.0.1:8000; }
+location = /api/v1/auth/forgot-password      { limit_req zone=auth burst=5;  proxy_pass http://127.0.0.1:8000; }
+location = /api/v1/auth/reset-password       { limit_req zone=auth burst=5;  proxy_pass http://127.0.0.1:8000; }
 location ~ ^/api/v1/(assessments|learning-paths/generate|resumes/generate|market/insights)$ {
     limit_req zone=generation burst=10 nodelay;
     proxy_pass http://127.0.0.1:8000;
@@ -56,7 +60,7 @@ Generate the JWT signing key with `python -c "import secrets; print(secrets.toke
 
 Point `PRAGATISHALA_DATABASE_URL` at MySQL (`mysql+aiomysql://...`) for production. SQLite with WAL mode is intended for local development and testing, and the MySQL path is not yet exercised in CI (see [limitations](limitations.md)).
 
-Set `PRAGATISHALA_CORS_ORIGINS` to the exact frontend origin or origins.
+Set `PRAGATISHALA_CORS_ORIGINS` to the exact frontend origin or origins. For HTTPS deployments, enable `PRAGATISHALA_COOKIE_SECURE=true` (required whenever `PRAGATISHALA_COOKIE_SAMESITE=none`). For outbound verification and password-reset links, configure `PRAGATISHALA_EMAIL_PROVIDER=smtp`, `PRAGATISHALA_SMTP_HOST`, credentials, and `PRAGATISHALA_FRONTEND_BASE_URL` (and set `PRAGATISHALA_REQUIRE_EMAIL_VERIFICATION=true` if unverified logins should be blocked).
 
 `PRAGATISHALA_MARKET_REFRESH_PER_HOUR` (default `6`, `0` disables refresh) caps per-user `refresh=true` cache purges on `/api/v1/market/insights`. Combining that per-user cap with the per-IP generation rate limit bounds billable LLM calls.
 

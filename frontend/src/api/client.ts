@@ -120,10 +120,47 @@ async function readError(response: Response): Promise<string> {
 type RefreshOutcome = "ok" | "transient" | "unauthorized";
 
 let refreshInFlight: Promise<RefreshOutcome> | null = null;
+let csrfInFlight: Promise<string | null> | null = null;
 
-async function performRefresh(): Promise<RefreshOutcome> {
+async function fetchCsrfToken(): Promise<string | null> {
+  if (csrfInFlight) {
+    return csrfInFlight;
+  }
+  csrfInFlight = (async () => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/csrf`, {
+        method: "GET",
+        credentials: "include",
+      });
+      if (!response.ok) return null;
+      const data = (await response.json()) as Partial<CsrfTokenResponse>;
+      return typeof data.csrf_token === "string" && data.csrf_token ? data.csrf_token : null;
+    } catch {
+      return null;
+    } finally {
+      csrfInFlight = null;
+    }
+  })();
+  return csrfInFlight;
+}
+
+async function isCsrfError(response: Response): Promise<boolean> {
+  if (response.status !== 403) return false;
   try {
-    const headers = buildHeaders(undefined, "POST", "application/json");
+    const body = (await response.clone().json()) as { detail?: unknown };
+    return body.detail === "missing or invalid CSRF token";
+  } catch {
+    return false;
+  }
+}
+
+async function performRefresh(
+  allowCsrfRetry = true,
+  overrideCsrf?: string,
+): Promise<RefreshOutcome> {
+  try {
+    const extraHeaders = overrideCsrf ? { [CSRF_HEADER_NAME]: overrideCsrf } : undefined;
+    const headers = buildHeaders(extraHeaders, "POST", "application/json");
     const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
       method: "POST",
       credentials: "include",
@@ -131,6 +168,12 @@ async function performRefresh(): Promise<RefreshOutcome> {
       body: JSON.stringify({}),
     });
     if (!response.ok) {
+      if (allowCsrfRetry && (await isCsrfError(response))) {
+        const csrf = await fetchCsrfToken();
+        if (csrf) {
+          return performRefresh(false, csrf);
+        }
+      }
       if (response.status < 500 && response.status !== 429) {
         clearSession();
         return "unauthorized";
@@ -153,7 +196,12 @@ function tryRefresh(): Promise<RefreshOutcome> {
   return refreshInFlight;
 }
 
-async function request<T>(path: string, init: RequestInit, allowRefresh: boolean): Promise<T> {
+async function request<T>(
+  path: string,
+  init: RequestInit,
+  allowRefresh: boolean,
+  allowCsrfRetry = true,
+): Promise<T> {
   const method = (init.method ?? "GET").toUpperCase();
   const headers = buildHeaders(init.headers, method);
   const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -165,7 +213,15 @@ async function request<T>(path: string, init: RequestInit, allowRefresh: boolean
 
   if (response.status === 401 && allowRefresh) {
     const outcome = await tryRefresh();
-    if (outcome === "ok") return request<T>(path, init, false);
+    if (outcome === "ok") return request<T>(path, init, false, allowCsrfRetry);
+  }
+  if (MUTATING_METHODS.has(method) && allowCsrfRetry && (await isCsrfError(response))) {
+    const csrf = await fetchCsrfToken();
+    if (csrf) {
+      const retryHeaders = new Headers(init.headers);
+      retryHeaders.set(CSRF_HEADER_NAME, csrf);
+      return request<T>(path, { ...init, headers: retryHeaders }, allowRefresh, false);
+    }
   }
   if (!response.ok) {
     throw new ApiError(response.status, await readError(response));

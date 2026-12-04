@@ -112,6 +112,43 @@ async def test_smtp_email_sender_starttls_and_ssl(monkeypatch: pytest.MonkeyPatc
     assert ("starttls", None) not in events
 
 
+async def test_smtp_email_sender_rejects_header_injection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_connect(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("SMTP connection must not open for injected headers")
+
+    monkeypatch.setattr("app.email.smtplib.SMTP", fail_connect)
+    monkeypatch.setattr("app.email.smtplib.SMTP_SSL", fail_connect)
+
+    sender = SmtpEmailSender(host="smtp.example.com", port=587, use_tls=True)
+    with pytest.raises(ValueError, match="to_email must not contain CR or LF"):
+        await sender.send(
+            EmailMessage(
+                to_email="u@example.com\r\nBcc: evil@example.com",
+                subject="Verify",
+                body_text="Hello",
+            )
+        )
+    with pytest.raises(ValueError, match="subject must not contain CR or LF"):
+        await sender.send(
+            EmailMessage(
+                to_email="u@example.com",
+                subject="Verify\nBcc: evil@example.com",
+                body_text="Hello",
+            )
+        )
+    bad_from = SmtpEmailSender(
+        host="smtp.example.com",
+        port=587,
+        from_email="noreply@example.com\r\nBcc: evil@example.com",
+    )
+    with pytest.raises(ValueError, match="from_email must not contain CR or LF"):
+        await bad_from.send(
+            EmailMessage(to_email="u@example.com", subject="Verify", body_text="Hello")
+        )
+
+
 def test_build_email_sender_selects_configured_provider() -> None:
     assert isinstance(
         build_email_sender(Settings(jwt_secret_key=VALID_SECRET, email_provider="console")),

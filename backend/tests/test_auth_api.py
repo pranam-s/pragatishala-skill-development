@@ -664,6 +664,13 @@ async def test_cookie_refresh_and_logout_with_csrf(client) -> None:
     assert no_cookie.status_code == 401
 
     await register_user(client)
+    other_login = await client.post(
+        "/api/v1/auth/login",
+        data={"username": "user1@example.com", "password": "super-secret-pass-123"},
+    )
+    other_refresh = other_login.json()["refresh_token"]
+    client.cookies.clear()
+
     await client.post(
         "/api/v1/auth/login",
         data={"username": "user1@example.com", "password": "super-secret-pass-123"},
@@ -687,7 +694,7 @@ async def test_cookie_refresh_and_logout_with_csrf(client) -> None:
     # Cookie logout without CSRF fails with 403.
     assert (await client.post("/api/v1/auth/logout")).status_code == 403
 
-    # Cookie logout with CSRF returns 204, clears cookies, and revokes session.
+    # Cookie logout with CSRF returns 204, clears cookies, and revokes only that session.
     logged_out = await client.post(
         "/api/v1/auth/logout",
         headers={settings.csrf_header_name: csrf2},
@@ -695,6 +702,10 @@ async def test_cookie_refresh_and_logout_with_csrf(client) -> None:
     assert logged_out.status_code == 204
     assert client.cookies.get(settings.access_cookie_name) is None
     assert (await client.get("/api/v1/auth/me")).status_code == 401
+    # Sibling session remains active because cookie logout targeted the cookie's RefreshToken row.
+    assert (
+        await client.post("/api/v1/auth/refresh", json={"refresh_token": other_refresh})
+    ).status_code == 200
     assert (
         await client.post(
             "/api/v1/auth/refresh", json={"refresh_token": refreshed.json()["refresh_token"]}

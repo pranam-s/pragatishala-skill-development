@@ -10,9 +10,9 @@ Every environment variable is prefixed with ``PRAGATISHALA_`` (for example
 import math
 from collections import Counter
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import SecretStr, field_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Secrets that are publicly known (committed examples, framework defaults).
@@ -221,6 +221,13 @@ class Settings(BaseSettings):
             msg = "market settings must be zero or positive"
             raise ValueError(msg)
         return value
+
+    @model_validator(mode="after")
+    def _validate_cookie_samesite_secure(self) -> Self:
+        if self.cookie_samesite == "none" and not self.cookie_secure:
+            msg = "cookie_secure must be True when cookie_samesite='none'"
+            raise ValueError(msg)
+        return self
 
 
 @lru_cache
