@@ -1,7 +1,7 @@
 import { ChakraProvider } from "@chakra-ui/react";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import type { User } from "../api/types";
@@ -84,6 +84,9 @@ describe("ProfilePage", () => {
       });
     });
     expect(await screen.findByRole("status")).toHaveTextContent(/profile saved/i);
+
+    await user.type(name, " Updated");
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
   it("announces backend errors without losing edits", async () => {

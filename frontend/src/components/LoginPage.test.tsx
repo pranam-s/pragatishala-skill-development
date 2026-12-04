@@ -1,7 +1,7 @@
 import { ChakraProvider } from "@chakra-ui/react";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { AuthProvider } from "../auth/AuthContext";
@@ -31,12 +31,15 @@ describe("LoginPage", () => {
     await user.type(screen.getByLabelText(/email address/i), "not-an-email");
     await user.click(screen.getByRole("button", { name: /sign in/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/valid email/i);
+    expect(screen.getByLabelText(/email address/i)).toHaveAttribute("aria-invalid", "true");
     expect(loginSpy).not.toHaveBeenCalled();
 
     await user.clear(screen.getByLabelText(/email address/i));
     await user.type(screen.getByLabelText(/email address/i), "asha@example.com");
+    expect(screen.getByLabelText(/email address/i)).not.toHaveAttribute("aria-invalid", "true");
     await user.click(screen.getByRole("button", { name: /sign in/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/enter your password/i);
+    expect(screen.getByLabelText(/password/i)).toHaveAttribute("aria-invalid", "true");
     expect(loginSpy).not.toHaveBeenCalled();
   });
 

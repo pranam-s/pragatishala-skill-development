@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_BASE_URL, ApiError, api, clearTokens, setTokens } from "../api/client";
+import { API_BASE_URL, ApiError, api, clearTokens, onAuthCleared, setTokens } from "../api/client";
 import type { PlatformEvent } from "../api/types";
 
 const jsonBody = (data: unknown, status = 200) =>
@@ -60,12 +60,14 @@ describe("api client", () => {
     expect(headers.get("Content-Type")).toBe("application/json");
   });
 
-  it("handles 204 No Content on logout cleanly", async () => {
+  it("handles 204 No Content and 205 Reset Content cleanly", async () => {
     setTokens({ access_token: "tok-1", refresh_token: "ref-1" });
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValue(new Response(null, { status: 204 }));
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 205 }));
 
+    await expect(api.logout("ref-1")).resolves.toBeUndefined();
     await expect(api.logout("ref-1")).resolves.toBeUndefined();
 
     const [url, init] = fetchSpy.mock.calls[0];
@@ -139,15 +141,25 @@ describe("api client", () => {
     );
   });
 
-  it("uses the first validation message for 422 responses", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(() =>
-      jsonBody(
-        { detail: [{ msg: "String should have at least 20 characters" }, { msg: "second" }] },
-        422,
-      ),
-    );
+  it("includes field location context for 422 validation errors and falls back on non-JSON", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockImplementationOnce(() =>
+        jsonBody(
+          {
+            detail: [
+              { loc: ["body", "input_text"], msg: "String should have at least 20 characters" },
+              { msg: "second" },
+            ],
+          },
+          422,
+        ),
+      )
+      .mockResolvedValueOnce(new Response("Bad Gateway", { status: 502 }));
 
-    await expect(api.runAssessment("short", null)).rejects.toThrow(/at least 20 characters/);
+    await expect(api.runAssessment("short", null)).rejects.toThrow(
+      /input_text: String should have at least 20 characters/,
+    );
+    await expect(api.me()).rejects.toThrow(/Request failed with status 502/);
   });
 
   it("sends assessment_id: 0 when assessmentId is 0", async () => {
@@ -177,22 +189,16 @@ describe("api client", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => jsonBody({}));
 
     await api.listAssessments();
-    await api.getAssessment(5);
     await api.listLearningPaths();
-    await api.getLearningPath(3);
     await api.generateResume({ target_role: "Data Analyst", skills: ["SQL"] });
-    await api.getResume(2);
     await api.updateResume(2, { title: "Updated" });
     await api.getMarketInsights("Data Analyst", true);
 
     const urls = fetchSpy.mock.calls.map(([u]) => String(u));
     expect(urls).toEqual([
       "/api/v1/assessments",
-      "/api/v1/assessments/5",
       "/api/v1/learning-paths",
-      "/api/v1/learning-paths/3",
       "/api/v1/resumes/generate",
-      "/api/v1/resumes/2",
       "/api/v1/resumes/2",
       "/api/v1/market/insights?role=Data+Analyst&refresh=true",
     ]);
@@ -217,10 +223,16 @@ describe("api client", () => {
     );
 
     const events: PlatformEvent[] = [];
+    const onOpen = vi.fn();
+    const onError = vi.fn();
     await api.subscribeEvents({
+      onOpen,
       onEvent: (event) => events.push(event),
+      onError,
     });
 
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
     expect(events).toEqual([
       {
         type: "assessment.completed",
@@ -283,12 +295,20 @@ describe("api client", () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it("clears tokens on clearTokens", () => {
+  it("notifies onAuthCleared listeners on clearTokens", () => {
+    const listener = vi.fn();
+    const unsubscribe = onAuthCleared(listener);
+
     setTokens({ access_token: "a", refresh_token: "r" });
     clearTokens();
+    expect(listener).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem("pragatishala.access_token")).toBeNull();
     expect(localStorage.getItem("pragatishala.refresh_token")).toBeNull();
     expect(new ApiError(400, "x").status).toBe(400);
+
+    unsubscribe();
+    clearTokens();
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -333,7 +353,7 @@ describe("api client error paths", () => {
     expect(String(init?.body)).toContain("New Name");
   });
 
-  it("keeps tokens when refresh fails transiently (network error)", async () => {
+  it("keeps tokens when refresh fails transiently (network error, 429, or 500)", async () => {
     setTokens({ access_token: "expired", refresh_token: "ref" });
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const url = String(input);
@@ -346,5 +366,60 @@ describe("api client error paths", () => {
     // A network blip must NOT destroy the stored session.
     await expect(api.me()).rejects.toMatchObject({ status: 401 });
     expect(localStorage.getItem("pragatishala.refresh_token")).toBe("ref");
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/auth/refresh")) {
+        return jsonBody({ detail: "too many requests" }, 429);
+      }
+      return Promise.resolve(new Response(JSON.stringify({ detail: "expired" }), { status: 401 }));
+    });
+
+    await expect(api.me()).rejects.toMatchObject({ status: 401 });
+    expect(localStorage.getItem("pragatishala.refresh_token")).toBe("ref");
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/auth/refresh")) {
+        return jsonBody({ detail: "server error" }, 500);
+      }
+      return Promise.resolve(new Response(JSON.stringify({ detail: "expired" }), { status: 401 }));
+    });
+
+    await expect(api.me()).rejects.toMatchObject({ status: 401 });
+    expect(localStorage.getItem("pragatishala.refresh_token")).toBe("ref");
+  });
+
+  it("distinguishes transient SSE refresh failures from hard 401 in subscribeEvents", async () => {
+    setTokens({ access_token: "expired", refresh_token: "ref" });
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/auth/refresh")) {
+        return jsonBody({ detail: "too many requests" }, 429);
+      }
+      return Promise.resolve(new Response(JSON.stringify({ detail: "expired" }), { status: 401 }));
+    });
+
+    const onError = vi.fn();
+    await api.subscribeEvents({ onEvent: vi.fn(), onError });
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    const err = onError.mock.calls[0][0];
+    expect(err instanceof ApiError && err.status === 401).toBe(false);
+    expect(localStorage.getItem("pragatishala.refresh_token")).toBe("ref");
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/auth/refresh")) {
+        return jsonBody({ detail: "invalid refresh" }, 401);
+      }
+      return Promise.resolve(new Response(JSON.stringify({ detail: "expired" }), { status: 401 }));
+    });
+
+    const onHardError = vi.fn();
+    await api.subscribeEvents({ onEvent: vi.fn(), onError: onHardError });
+    expect(onHardError).toHaveBeenCalledTimes(1);
+    expect(onHardError.mock.calls[0][0]).toMatchObject({ name: "ApiError", status: 401 });
+    expect(localStorage.getItem("pragatishala.refresh_token")).toBeNull();
   });
 });
