@@ -1083,7 +1083,8 @@ class SkillEngine:
             '"median_salary_range_inr": str, "growth_outlook": str, '
             '"top_skills": [str], "trending_skills": [str], '
             '"typical_employers": [str], "recommended_certifications": [str], '
-            '"advice": [str]}. Use only the illustrative curated INR ranges supplied in context; do not present them as sourced market benchmarks.'
+            '"advice": [str]}. Use only the illustrative curated INR ranges '
+            "supplied in context; do not present them as sourced market benchmarks."
         )
         user = f"Role family: {profile.title}"
         outcome = await self._complete(system, user, MarketInsights)

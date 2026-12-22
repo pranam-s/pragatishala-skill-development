@@ -76,12 +76,12 @@ Every page enforces accessible semantics: programmatic Chakra `Field` labels, `r
 | --- | --- |
 | [0001](adr/0001-backend-stack.md) | Python 3.13, FastAPI, SQLAlchemy 2.1 async, managed with uv |
 | [0002](adr/0002-authentication.md) | `HttpOnly` cookies, double-submit CSRF, Argon2id, rotating JWT pairs, and account recovery |
-| [0003](adr/0003-database-migrations.md) | `create_all` for MVP, Alembic before destructive changes or production |
+| [0003](adr/0003-database-migrations.md) | `create_all` for MVP, Alembic baseline adopted in v0.3.0 |
 | [0004](adr/0004-realtime.md) | Bounded SSE event bus (in-process default with optional Redis pub/sub) |
 | [0005](adr/0005-ai-fallback.md) | Provider-agnostic LLM JSON contract with deterministic offline fallback |
 | [0006](adr/0006-jwt-secret-policy.md) | Signing secret substring placeholder denylist, length check, and entropy floor |
 | [0007](adr/0007-rate-limiting.md) | Sliding-window rate limiting on auth, generation, and market refresh routes (in-process or Redis) |
-| [0008](adr/0008-startup-schema-upgrades.md) | Versioned startup `SCHEMA_UPGRADES` runner ahead of Alembic |
+| [0008](adr/0008-startup-schema-upgrades.md) | Versioned startup `SCHEMA_UPGRADES` runner (local SQLite bridge; Alembic is the baseline) |
 
 ## 6. Verification
 

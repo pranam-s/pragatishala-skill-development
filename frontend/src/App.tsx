@@ -80,7 +80,7 @@ function HomePage() {
                 Draft and refine a structured resume tailored to your target role
               </List.Item>
               <List.Item>
-                Check Indian role demand, salary benchmarks, and recommended certifications
+                Check Indian role demand, illustrative salary ranges, and recommended certifications
               </List.Item>
               <List.Item>See which engine analysed your data (AI or offline rules)</List.Item>
             </List.Root>

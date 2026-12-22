@@ -103,8 +103,8 @@ export default function MarketInsightsPage() {
             Market insights
           </Heading>
           <Text color="fg.muted" maxW="3xl">
-            Explore hiring demand, illustrative Indian salary ranges, high-value skills, and employer
-            patterns for your target role.
+            Explore hiring demand, illustrative Indian salary ranges, high-value skills, and
+            employer patterns for your target role.
           </Text>
         </Stack>
 

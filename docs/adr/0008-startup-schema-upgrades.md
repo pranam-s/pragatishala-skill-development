@@ -4,7 +4,7 @@ Status: accepted
 
 ## Context
 
-`Base.metadata.create_all` builds new tables like `refresh_tokens`, yet it never alters existing tables. When `model_used` was added to `market_reports`, pre-existing SQLite and MySQL databases failed every query against `market_reports` with HTTP 500 because the column was missing from disk. Since [ADR 0003](0003-database-migrations.md) defers Alembic until production rollout, additive columns need an automated bridge.
+`Base.metadata.create_all` builds new tables like `refresh_tokens`, yet it never alters existing tables. When `model_used` was added to `market_reports`, pre-existing SQLite and MySQL databases failed every query against `market_reports` with HTTP 500 because the column was missing from disk. At the time, [ADR 0003](0003-database-migrations.md) deferred Alembic until production rollout; the Alembic baseline has since been adopted (v0.3.0), and additive columns on disposable local SQLite files still need an automated bridge.
 
 ## Decision
 
