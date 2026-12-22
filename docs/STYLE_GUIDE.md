@@ -12,7 +12,7 @@ Ruff is the sole formatter and linter, configured for a 100-character line lengt
 
 ### Code organization
 
-Routers handle HTTP concerns only (parsing, status codes, error mapping) and delegate rules to `services.py`. Inject dependencies via `Annotated` aliases in `app/deps.py` (`SessionDep`, `CurrentUser`, `CurrentUserStateless`, `EngineDep`, `BusDep`) instead of inline `Depends(...)` chains.
+Routers handle HTTP concerns only (parsing, status codes, error mapping) and delegate rules to `services.py`. Inject dependencies via `Annotated` aliases in `app/deps.py` (`SessionDep`, `CurrentUser`, `CurrentUserStateless`, `EngineDep`, `BusDep`, `EmailSenderDep`, `RefreshLimiterDep`) instead of inline `Depends(...)` chains.
 
 Read all environment settings through `app.config.Settings` using the `PRAGATISHALA_` prefix, and document every user-facing variable in `backend/.env.example`. Keep secrets out of code, defaults, and tests. Write concise docstrings for public modules, classes, and functions, and keep `async def` handlers free of blocking calls (offload CPU work like Argon2id via `asyncio.to_thread`).
 

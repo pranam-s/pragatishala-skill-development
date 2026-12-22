@@ -103,7 +103,7 @@ export default function MarketInsightsPage() {
             Market insights
           </Heading>
           <Text color="fg.muted" maxW="3xl">
-            Explore hiring demand, Indian salary benchmarks, high-value skills, and employer
+            Explore hiring demand, illustrative Indian salary ranges, high-value skills, and employer
             patterns for your target role.
           </Text>
         </Stack>
@@ -267,7 +267,7 @@ export default function MarketInsightsPage() {
                   minW={0}
                 >
                   <Text fontSize="xs" fontWeight="bold" color="fg.muted" textTransform="uppercase">
-                    Median salary range (INR)
+                    Illustrative salary range (INR)
                   </Text>
                   <Text
                     fontFamily="mono"

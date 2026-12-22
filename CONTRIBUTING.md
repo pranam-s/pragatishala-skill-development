@@ -8,7 +8,7 @@ Accessibility regressions are release blockers. Interactive controls must remain
 
 Automated tests stay offline and deterministic. AI features are tested through the rule-based fallback and mocked HTTP transports, so tests requiring live API keys or external network access do not belong in the suite. Keep `filterwarnings = ["error"]` warning-free without suppressed warnings or skipped tests.
 
-Keep module boundaries intact: routers handle HTTP mapping only, `services.py` owns domain rules and persistence, and AI calls go through `SkillEngine` ([ADR 0005](docs/adr/0005-ai-fallback.md)). Additive schema updates go through `SCHEMA_UPGRADES` in `backend/app/database.py` ([ADR 0008](docs/adr/0008-startup-schema-upgrades.md)) until Alembic is introduced.
+Keep module boundaries intact: routers handle HTTP mapping only, `services.py` owns domain rules and persistence, and AI calls go through `SkillEngine` ([ADR 0005](docs/adr/0005-ai-fallback.md)). Schema changes go through Alembic migrations in `backend/migrations/` (ADR 0003, baseline adopted in v0.3.0). `SCHEMA_UPGRADES` in `backend/app/database.py` (ADR 0008) remains only for disposable local SQLite files.
 
 ## Setup
 
@@ -24,7 +24,7 @@ Run these checks locally before committing.
 From `backend/`:
 
 ```bash
-uv run ruff check app tests && uv run ruff format --check app tests
+uv run ruff check app tests migrations tests_mysql && uv run ruff format --check app tests migrations tests_mysql
 uv run mypy
 uv run deptry . && uv run vulture app --min-confidence 80
 uv run pytest

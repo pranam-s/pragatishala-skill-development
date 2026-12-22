@@ -1,6 +1,6 @@
 # PragatiShala
 
-PragatiShala is a career-readiness application for Indian learners. Describe your experience in plain language and it scores your skills against a target role, builds a milestone learning path, drafts an editable resume, and pulls role demand and INR salary benchmarks.
+PragatiShala is a career-readiness application for Indian learners. Describe your experience in plain language and it scores your skills against a target role, builds a milestone learning path, drafts an editable resume, and includes curated role-demand notes and illustrative INR salary ranges (curated estimates, not sourced market benchmarks).
 
 Every workflow runs offline against curated rule-based data when no LLM keys are configured, and updates arrive over per-user Server-Sent Events (`/api/v1/events`).
 

@@ -16,7 +16,7 @@ Known architectural constraints, security boundaries, and heuristic limits in Pr
 
 7. Prompt-injection defences act as boundaries, not isolation. User narratives pass to LLMs inside `<user_data>` tags with system instructions treating them strictly as data. Adversarial text can still sway prose phrasing, though outputs stay Pydantic-validated, scoped to the submitting user, and kept out of the shared market cache.
 
-8. Offline market snapshots use curated static INR data. Live compensation bands, hiring trends, and job postings depend on a configured LLM or future job-board integration.
+8. Offline market snapshots use curated static INR figures. These are illustrative estimates written for the offline demo: they have no source, survey date, or city adjustment, and must not be read as market benchmarks. Live compensation bands, hiring trends, and job postings depend on a configured LLM or future job-board integration.
 
 9. Local SQLite startup upgrades handle additive columns only. `SCHEMA_UPGRADES` ([ADR 0008](adr/0008-startup-schema-upgrades.md)) applies idempotent additive columns at boot for disposable SQLite files; destructive schema evolution belongs in Alembic migrations under `backend/migrations/` ([ADR 0003](adr/0003-database-migrations.md)).
 

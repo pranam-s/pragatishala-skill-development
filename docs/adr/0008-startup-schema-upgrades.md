@@ -12,4 +12,4 @@ At startup, `init_db()` acquires a `BEGIN IMMEDIATE` write lock on SQLite, runs 
 
 ## Consequences
 
-Existing dev databases upgrade cleanly with zero manual SQL. Externally managed databases can still apply the documented `ALTER` ahead of rollout ([deployment.md](../deployment.md)) until Alembic takes over.
+Existing dev databases upgrade cleanly with zero manual SQL. Externally managed databases can still apply the documented `ALTER` ahead of rollout ([deployment.md](../deployment.md)) the Alembic baseline has since been adopted (v0.3.0).
