@@ -31,7 +31,7 @@ Asha is a 21-year-old final-year undergraduate who knows Python and SQL from cou
 | Skill assessment | Analyse a 20–8,000 char narrative against a role profile, emitting skill levels, evidence counts, strengths, gaps, recommended roles, and a 0–100 readiness score |
 | Learning paths | Derive an ordered sequence of up to 8 study modules with hours, milestones, and resources from a saved assessment |
 | Resume builder | Generate structured resume drafts from role and background notes, and persist inline partial updates |
-| Market insights | Serve role demand, INR salary bands, growth outlook, trending skills, employers, and certifications behind a 24h cache and hourly per-user refresh cap |
+| Market insights | Serve role demand, illustrative INR salary bands, growth outlook, trending skills, employers, and certifications behind a 24h cache and hourly per-user refresh cap |
 | Realtime events | Stream per-user `assessment.completed`, `learning_path.completed`, and `resume.completed` notifications over SSE |
 | Access isolation | Enforce user ownership on assessments, learning paths, resumes, and event streams |
 

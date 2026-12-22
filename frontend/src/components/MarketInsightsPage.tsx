@@ -26,7 +26,7 @@ interface AlertState {
 }
 
 /**
- * Market insights page: inspect demand level, INR salary range, growth
+ * Market insights page: inspect demand level, illustrative INR salary range, growth
  * outlook, top/trending skills, employers, certifications, and advice for a role.
  */
 export default function MarketInsightsPage() {
