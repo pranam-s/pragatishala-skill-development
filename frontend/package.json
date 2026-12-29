@@ -23,7 +23,7 @@
     "@chakra-ui/react": "^3.38.0",
     "@emotion/react": "^11.14.0",
     "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
-    "@fontsource/fraunces": "^5.3.0",
+    "@fontsource/fraunces": "^6.0.0",
     "@fontsource/jetbrains-mono": "^5.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
